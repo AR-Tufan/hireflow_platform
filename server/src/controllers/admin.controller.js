@@ -1,0 +1,205 @@
+import User from '../models/User.js';
+import Company from '../models/Company.js';
+import Job from '../models/Job.js';
+import Application from '../models/Application.js';
+import Interview from '../models/Interview.js';
+import Notification from '../models/Notification.js';
+import { notFound } from '../utils/apiError.js';
+import { sendSuccess } from '../utils/response.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
+import { getPagination, buildMeta, parseBoolean } from '../utils/query.js';
+
+export const getAdminStats = asyncHandler(async (req, res) => {
+  const [
+    totalUsers,
+    jobSeekers,
+    employers,
+    activeJobs,
+    suspendedUsers,
+    pendingEmployers,
+    totalApplications,
+    flaggedJobs,
+  ] = await Promise.all([
+    User.countDocuments(),
+    User.countDocuments({ role: 'seeker' }),
+    User.countDocuments({ role: 'employer' }),
+    Job.countDocuments({ status: 'Active' }),
+    User.countDocuments({ isActive: false }),
+    User.countDocuments({ role: 'employer', verificationStatus: 'pending' }),
+    Application.countDocuments(),
+    Job.countDocuments({ status: 'Flagged' }),
+  ]);
+
+  return sendSuccess(
+    res,
+    {
+      totalUsers,
+      jobSeekers,
+      employers,
+      activeJobs,
+      suspendedUsers,
+      pendingEmployers,
+      totalApplications,
+      flaggedJobs,
+    },
+    'Platform statistics'
+  );
+});
+
+export const listUsers = asyncHandler(async (req, res) => {
+  const { page, limit, skip } = getPagination(req.query);
+  const filter = {};
+  if (req.query.role) filter.role = req.query.role;
+  const isActive = parseBoolean(req.query.isActive, 'isActive');
+  if (isActive !== undefined) filter.isActive = isActive;
+  if (req.query.q) filter.name = new RegExp(String(req.query.q), 'i');
+
+  const [users, total] = await Promise.all([
+    User.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).populate('company', 'name'),
+    User.countDocuments(filter),
+  ]);
+
+  return sendSuccess(res, users, 'Users retrieved', 200, buildMeta(total, page, limit));
+});
+
+export const getRecentRegistrations = asyncHandler(async (req, res) => {
+  const users = await User.find()
+    .sort({ createdAt: -1 })
+    .limit(Number(req.query.limit) || 5)
+    .select('name email role isActive verificationStatus createdAt');
+  return sendSuccess(res, users, 'Recent registrations');
+});
+
+export const setUserStatus = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.params.id);
+  if (!user) throw notFound('User not found');
+  if (user.role === 'admin') throw notFound('Admin accounts cannot be modified here');
+
+  user.isActive =
+    typeof req.body.isActive === 'boolean'
+      ? req.body.isActive
+      : String(req.body.status || '').toLowerCase() === 'active';
+  await user.save({ validateBeforeSave: false });
+
+  await Notification.create({
+    user: user._id,
+    type: 'System',
+    title: user.isActive ? 'Account Activated' : 'Account Suspended',
+    message: user.isActive
+      ? 'Your account has been reactivated.'
+      : 'Your account has been suspended by an administrator.',
+  });
+
+  return sendSuccess(res, user, `User ${user.isActive ? 'activated' : 'suspended'} successfully`);
+});
+
+export const listEmployers = asyncHandler(async (req, res) => {
+  const { page, limit, skip } = getPagination(req.query);
+  const filter = { role: 'employer' };
+  if (req.query.verificationStatus) filter.verificationStatus = req.query.verificationStatus;
+
+  const [users, total] = await Promise.all([
+    User.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .select('name email companyName company verificationStatus isActive createdAt')
+      .populate('company', 'name industry location website isVerified'),
+    User.countDocuments(filter),
+  ]);
+
+  return sendSuccess(res, users, 'Employers retrieved', 200, buildMeta(total, page, limit));
+});
+
+export const verifyEmployer = asyncHandler(async (req, res) => {
+  const decision = String(req.body.status || req.body.decision || '').toLowerCase();
+  const verificationStatus = decision === 'reject' ? 'rejected' : 'verified';
+
+  const user = await User.findOne({ _id: req.params.id, role: 'employer' });
+  if (!user) throw notFound('Employer not found');
+  user.verificationStatus = verificationStatus;
+  await user.save({ validateBeforeSave: false });
+
+  if (user.company) {
+    await Company.updateOne(
+      { _id: user.company },
+      { $set: { isVerified: verificationStatus === 'verified' } }
+    );
+  }
+
+  await Notification.create({
+    user: user._id,
+    type: 'System',
+    title: verificationStatus === 'verified' ? 'Company Verified' : 'Verification Rejected',
+    message:
+      verificationStatus === 'verified'
+        ? 'Your employer account has been verified. You can now post jobs.'
+        : 'Your employer verification was rejected. Please check your details and try again.',
+  });
+
+  return sendSuccess(res, user, `Employer ${verificationStatus} successfully`);
+});
+
+export const listAdminJobs = asyncHandler(async (req, res) => {
+  const { page, limit, skip } = getPagination(req.query);
+  const filter = {};
+  if (req.query.status) filter.status = req.query.status;
+
+  const [jobs, total] = await Promise.all([
+    Job.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .populate('company', 'name')
+      .populate('postedBy', 'name email'),
+    Job.countDocuments(filter),
+  ]);
+
+  return sendSuccess(res, jobs, 'Jobs retrieved', 200, buildMeta(total, page, limit));
+});
+
+export const removeJob = asyncHandler(async (req, res) => {
+  const job = await Job.findById(req.params.id);
+  if (!job) throw notFound('Job not found');
+
+  await Application.deleteMany({ job: job._id });
+  await job.deleteOne();
+  return sendSuccess(res, null, 'Job removed successfully');
+});
+
+export const getReports = asyncHandler(async (req, res) => {
+  const [applicationsByStatus, jobsByCategory, totalJobs, totalInterviews] = await Promise.all([
+    Application.aggregate([
+      { $group: { _id: '$status', count: { $sum: 1 } } },
+      { $project: { status: '$_id', count: 1, _id: 0 } },
+    ]),
+    Job.aggregate([
+      { $group: { _id: '$category', count: { $sum: 1 } } },
+      { $project: { category: '$_id', count: 1, _id: 0 } },
+    ]),
+    Job.countDocuments(),
+    Interview.countDocuments(),
+  ]);
+
+  const months = [];
+  for (let i = 5; i >= 0; i -= 1) {
+    const start = new Date();
+    start.setDate(1);
+    start.setHours(0, 0, 0, 0);
+    start.setMonth(start.getMonth() - i);
+    const end = new Date(start);
+    end.setMonth(end.getMonth() + 1);
+    months.push({
+      month: start.toLocaleString('en-US', { month: 'short', year: 'numeric' }),
+      users: await User.countDocuments({ createdAt: { $gte: start, $lt: end } }),
+      jobs: await Job.countDocuments({ createdAt: { $gte: start, $lt: end } }),
+      applications: await Application.countDocuments({ createdAt: { $gte: start, $lt: end } }),
+    });
+  }
+
+  return sendSuccess(
+    res,
+    { applicationsByStatus, jobsByCategory, totalJobs, totalInterviews, monthlyActivity: months },
+    'Platform reports'
+  );
+});

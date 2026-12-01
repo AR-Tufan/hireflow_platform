@@ -1,0 +1,111 @@
+// Optional helper for wiring the static React pages to the HireFlow API.
+// Set VITE_API_URL in the frontend .env (see .env.example).
+
+const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_ORIGIN = BASE_URL.replace(/\/api\/?$/, '');
+const TOKEN_KEY = 'hireflow_token';
+const USER_KEY = 'hireflow_user';
+
+export const setToken = (token) => {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+};
+
+export const getToken = () => localStorage.getItem(TOKEN_KEY);
+
+export const setUser = (user) => {
+  if (user) localStorage.setItem(USER_KEY, JSON.stringify(user));
+  else localStorage.removeItem(USER_KEY);
+};
+
+export const getUser = () => {
+  try {
+    return JSON.parse(localStorage.getItem(USER_KEY) || 'null');
+  } catch {
+    return null;
+  }
+};
+
+export const saveSession = ({ token, user }) => {
+  setToken(token);
+  setUser(user);
+};
+
+export const clearSession = () => {
+  setToken(null);
+  setUser(null);
+};
+
+export const getSession = () => ({ token: getToken(), user: getUser() });
+
+export const dashboardPathForRole = (role) => {
+  if (role === 'admin') return '/admin-dashboard';
+  if (role === 'employer') return '/employer-dashboard';
+  return '/seeker-dashboard';
+};
+
+export async function api(path, { method = 'GET', body, headers = {}, ...options } = {}) {
+  const token = getToken();
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+  const response = await fetch(`${BASE_URL}${path}`, {
+    method,
+    headers: {
+      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
+    ...(body !== undefined ? { body: isFormData ? body : JSON.stringify(body) } : {}),
+    ...options,
+  });
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(payload.message || `Request failed (${response.status})`);
+    error.status = response.status;
+    error.details = payload.details;
+    throw error;
+  }
+  return payload;
+}
+
+export function resumeFileUrl(url) {
+  if (!url) return "";
+  if (/^https?:\/\//i.test(url)) return url;
+  return `${API_ORIGIN}${url.startsWith("/") ? url : `/${url}`}`;
+}
+
+export function getErrorMessage(error) {
+  const details = Array.isArray(error.details)
+    ? error.details.map((item) => (typeof item === 'string' ? item : item?.msg || item?.message)).filter(Boolean)
+    : [];
+  return details.length ? details.join(' ') : error.message || 'Something went wrong';
+}
+
+export const apiEndpoints = {
+  register: (data) => api('/auth/register', { method: 'POST', body: data }),
+  registerSeeker: (data) => api('/auth/register/seeker', { method: 'POST', body: data }),
+  registerEmployer: (data) => api('/auth/register/employer', { method: 'POST', body: data }),
+  login: (data) => api('/auth/login', { method: 'POST', body: data }),
+  logout: () => api('/auth/logout', { method: 'POST' }),
+  me: () => api('/auth/me'),
+  updateMe: (data) => api('/users/me', { method: 'PATCH', body: data }),
+  changePassword: (data) => api('/users/me/password', { method: 'PATCH', body: data }),
+  resume: () => api('/users/me/resume'),
+  updateResume: (data) => api('/users/me/resume', { method: 'PUT', body: data }),
+  uploadResume: (formData) => api('/users/me/resume/upload', { method: 'POST', body: formData }),
+  jobs: (query = '') => api(`/jobs${query}`),
+  job: (id) => api(`/jobs/${id}`),
+  apply: (jobId, data) => api(`/applications/apply/${jobId}`, { method: 'POST', body: data }),
+  myApplications: () => api('/applications/me'),
+  myJobs: () => api('/jobs?mine=true&limit=50'),
+  createJob: (data) => api('/jobs', { method: 'POST', body: data }),
+  jobApplicants: (jobId, query = '') => api(`/jobs/${jobId}/applicants${query}`),
+  seekerStats: () => api('/users/me/stats'),
+  employerStats: () => api('/users/me/employer-stats'),
+  savedJobs: () => api('/saved-jobs'),
+  saveJob: (jobId) => api('/saved-jobs', { method: 'POST', body: { job: jobId } }),
+  unsaveJob: (jobId) => api(`/saved-jobs/${jobId}`, { method: 'DELETE' }),
+  notifications: () => api('/notifications'),
+  markNotificationRead: (id) => api(`/notifications/${id}/read`, { method: 'PATCH' }),
+  meta: () => api('/meta'),
+};

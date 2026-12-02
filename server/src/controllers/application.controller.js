@@ -135,7 +135,10 @@ async function setApplicationStatus(req) {
     `/seeker-application-detail?id=${application._id}`
   );
 
-  return application;
+  return Application.findById(application._id)
+    .populate('job', 'title companyName')
+    .populate('company', 'name logo')
+    .populate('applicant', 'name email phone location resume');
 }
 
 export const updateApplicationStatus = asyncHandler(async (req, res) => {

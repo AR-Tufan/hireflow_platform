@@ -1,80 +1,255 @@
+import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
+import { EmptyState, ErrorState, LoadingState } from "../components/AsyncState";
+import { FormMessage } from "../components/AuthUi";
+import StatusBadge from "../components/StatusBadge";
+import { useApiData } from "../hooks/useApiData";
+import { apiEndpoints, getErrorMessage, resumeFileUrl } from "../lib/api";
+import { formatDate } from "../lib/format";
+
+function matchLabel(score) {
+  if (score >= 80) return { text: "Excellent Match", color: "#10B981", desc: "The candidate has most of the required skills for this position." };
+  if (score >= 60) return { text: "Good Match", color: "#4F46E5", desc: "The candidate meets many of the required skills for this position." };
+  if (score >= 40) return { text: "Fair Match", color: "#f59e0b", desc: "The candidate has some of the required skills, but gaps remain." };
+  return { text: "Low Match", color: "#ef4444", desc: "The candidate is missing many of the required skills for this position." };
+}
+
+function experienceText(item) {
+  const role = [item?.role, item?.company].filter(Boolean).join(" at ");
+  const dates = [item?.startDate, item?.endDate].filter(Boolean).join(" - ");
+  return [role || "Experience", dates].filter(Boolean).join(" | ");
+}
+
+function educationText(item) {
+  const degree = [item?.degree, item?.field].filter(Boolean).join(" in ");
+  const years = [item?.startYear, item?.endYear].filter(Boolean).join(" - ");
+  return [degree || "Education", item?.school, years ? `(${years})` : ""].filter(Boolean).join(" — ");
+}
 
 export default function EmployerApplicantDetailPage() {
+  const [params] = useSearchParams();
+  const id = params.get("id");
+  const { data, loading, error, setData } = useApiData(
+    () => (id ? apiEndpoints.application(id) : Promise.resolve(null)),
+    [id]
+  );
+  const [action, setAction] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [actionSuccess, setActionSuccess] = useState("");
+
+  const application = data?.data;
+  const applicant = application?.applicant || {};
+  const resume = applicant?.resume || {};
+  const job = application?.job || {};
+  const score = Math.max(0, Math.min(100, Number(application?.matchScore) || 0));
+  const match = matchLabel(score);
+  const cvUrl = resumeFileUrl(application?.resumeUrl || resume?.resumeUrl || "");
+  const cvName = resume?.resumeFileName || "Candidate CV";
+
+  async function handleStatus(nextAction) {
+    if (!id) return;
+    setAction(nextAction);
+    setActionError("");
+    setActionSuccess("");
+    try {
+      const response =
+        nextAction === "shortlist"
+          ? await apiEndpoints.shortlistApplication(id)
+          : await apiEndpoints.rejectApplication(id);
+      setData({ ...data, data: response.data });
+      setActionSuccess(response.message || "Application updated.");
+    } catch (err) {
+      setActionError(getErrorMessage(err));
+    } finally {
+      setAction("");
+    }
+  }
+
   return (
-    <>
-
-    
-
     <div className="container mx-auto max-w-[1280px] px-5">
-        <div className="dashboard-layout mt-[30px] grid min-h-[70vh] grid-cols-1 md:grid-cols-[250px_minmax(0,1fr)] gap-6">
-            <Sidebar role="employer" active="/employer-applicant-detail" />
+      <div className="dashboard-layout mt-[30px] grid min-h-[70vh] grid-cols-1 gap-6 md:grid-cols-[250px_minmax(0,1fr)]">
+        <Sidebar role="employer" active="/employer-applicant-detail" />
 
-            <main className="dashboard-content flex flex-col gap-6">
-                
-                <div className="dashboard-box ![display:flex] ![justify-content:space-between] ![align-items:center] rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">
-                    <div>
-                        <h2>Rahim Ahmed</h2>
-                        <p className="![color:#64748B]">rahim@email.com | +880 1700-000000</p>
+        <main className="dashboard-content flex flex-col gap-6">
+          {!id && <EmptyState message="Select an applicant from the applicants list to view details." />}
+          {id && loading && <LoadingState label="Loading applicant details..." />}
+          {id && !loading && error && <ErrorState message={error} />}
+
+          {id && !loading && !error && application && (
+            <>
+              <div className="dashboard-box ![display:flex] ![justify-content:space-between] ![align-items:center] ![gap:16px] ![flex-wrap:wrap] rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">
+                <div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <h2 className="!mb-0">{applicant.name || "Candidate"}</h2>
+                    <StatusBadge status={application.status} />
+                  </div>
+                  <p className="![color:#64748B] ![margin-top:6px]">
+                    {[applicant.email, applicant.phone, applicant.location].filter(Boolean).join(" | ") || "No contact details available"}
+                  </p>
+                  <p className="![color:#64748B] ![font-size:14px] ![margin-top:4px]">
+                    Applied for <strong>{job.title || "Job"}</strong>
+                    {job.companyName ? ` at ${job.companyName}` : ""}
+                    {application.createdAt ? ` • ${formatDate(application.createdAt)}` : ""}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  <button
+                    className="btn btn-primary inline-flex cursor-pointer items-center justify-center rounded-xl bg-[#4F46E5] px-5 py-3 text-center font-semibold text-white shadow-sm transition duration-300 hover:-translate-y-0.5 hover:bg-[#4338CA] hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60"
+                    disabled={action === "reject" || application.status === "Shortlisted"}
+                    onClick={() => handleStatus("shortlist")}
+                    type="button"
+                  >
+                    {action === "shortlist" ? "Shortlisting..." : application.status === "Shortlisted" ? "Shortlisted" : "Shortlist"}
+                  </button>
+                  <button
+                    className="btn btn-outline ![color:red] ![border-color:red] inline-flex cursor-pointer items-center justify-center rounded-xl border bg-transparent px-5 py-3 text-center font-semibold text-red-600 shadow-sm transition duration-300 hover:-translate-y-0.5 hover:bg-red-50 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60"
+                    disabled={action === "shortlist" || application.status === "Rejected"}
+                    onClick={() => handleStatus("reject")}
+                    type="button"
+                  >
+                    {action === "reject" ? "Rejecting..." : application.status === "Rejected" ? "Rejected" : "Reject"}
+                  </button>
+                </div>
+              </div>
+
+              <FormMessage error={actionError} success={actionSuccess} />
+
+              <div className="dashboard-box rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">
+                <h3>Job Match Analysis</h3>
+                <p className="![font-size:14px] ![color:#64748B] ![margin-bottom:15px]">
+                  Comparing candidate profile with: <strong>{job.title || "Selected job"}</strong>
+                </p>
+
+                <div className="match-container mb-5 flex items-center gap-6 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] p-5">
+                  <div
+                    className="match-circle flex h-20 w-20 shrink-0 items-center justify-center rounded-full text-xl font-bold text-[#0F172A]"
+                    style={{ background: `conic-gradient(${match.color} ${score}%, #E2E8F0 0)` }}
+                  >
+                    <div className="match-circle-inner flex h-[65px] w-[65px] items-center justify-center rounded-full bg-[#EEF2FF]">
+                      {score}%
                     </div>
-                    <div>
-                        <button className="btn btn-primary inline-flex cursor-pointer rounded-xl px-5 py-3 text-center font-semibold transition duration-300 bg-[#4F46E5] text-white hover:bg-[#4338CA] items-center justify-center shadow-sm hover:-translate-y-0.5 hover:shadow-md">Shortlist</button>
-                        <button className="btn btn-outline ![color:red] ![border-color:red] inline-flex cursor-pointer rounded-xl px-5 py-3 text-center font-semibold transition duration-300 border border-[#4F46E5] bg-transparent text-[#4F46E5] hover:bg-[#4F46E5] hover:text-white items-center justify-center shadow-sm hover:-translate-y-0.5 hover:shadow-md">Reject</button>
-                    </div>
+                  </div>
+                  <div>
+                    <h3 style={{ color: match.color }}>{match.text}</h3>
+                    <p className="![font-size:14px]">{match.desc}</p>
+                  </div>
                 </div>
 
-                
-                <div className="dashboard-box rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">
-                    <h3>Job Match Analysis</h3>
-                    <p className="![font-size:14px] ![color:#64748B] ![margin-bottom:15px]">Comparing candidate profile with: <strong>Senior React Developer</strong></p>
-                    
-                    <div className="match-container mb-5 flex items-center gap-6 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] p-5">
-                        <div className="match-circle flex h-20 w-20 items-center justify-center rounded-full bg-[conic-gradient(#10B981_85%,#E2E8F0_0)] text-xl font-bold text-[#0F172A]">
-                            <div className="match-circle-inner flex h-[65px] w-[65px] items-center justify-center rounded-full bg-[#EEF2FF]">85%</div>
-                        </div>
-                        <div>
-                            <h3 className="![color:#10B981]">Excellent Match</h3>
-                            <p className="![font-size:14px]">The candidate has most of the required skills for this position.</p>
-                        </div>
+                <div className="grid gap-5 md:grid-cols-2">
+                  <div>
+                    <strong className="![color:#166534]">✅ Matched Skills</strong>
+                    <div className="skill-list mt-[10px] flex flex-wrap gap-2">
+                      {(application.matchedSkills || []).length ? (
+                        application.matchedSkills.map((skill) => (
+                          <span className="skill-tag skill-match rounded-full border border-[#bbf7d0] bg-[#dcfce7] px-3 py-[5px] text-[13px] font-medium text-[#166534]" key={`m-${skill}`}>
+                            {skill}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-sm text-[#64748B]">No matched skills recorded.</span>
+                      )}
                     </div>
+                  </div>
+                  <div>
+                    <strong className="![color:#991b1b]">❌ Missing Skills</strong>
+                    <div className="skill-list mt-[10px] flex flex-wrap gap-2">
+                      {(application.missingSkills || []).length ? (
+                        application.missingSkills.map((skill) => (
+                          <span className="skill-tag skill-missing rounded-full border border-[#fecaca] bg-[#fee2e2] px-3 py-[5px] text-[13px] font-medium text-[#991b1b]" key={`x-${skill}`}>
+                            {skill}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-sm text-[#64748B]">No missing skills recorded.</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
 
-                    <div className="![display:grid] ![grid-template-columns:1fr_1fr] ![gap:20px]">
-                        <div>
-                            <strong className="![color:#166534]">✅ Matched Skills</strong>
-                            <div className="skill-list mt-[10px] flex flex-wrap gap-2">
-                                <span className="skill-tag skill-match rounded-full px-3 py-[5px] text-[13px] font-medium border border-[#bbf7d0] bg-[#dcfce7] text-[#166534]">React.js</span>
-                                <span className="skill-tag skill-match rounded-full px-3 py-[5px] text-[13px] font-medium border border-[#bbf7d0] bg-[#dcfce7] text-[#166534]">JavaScript</span>
-                                <span className="skill-tag skill-match rounded-full px-3 py-[5px] text-[13px] font-medium border border-[#bbf7d0] bg-[#dcfce7] text-[#166534]">HTML/CSS</span>
-                                <span className="skill-tag skill-match rounded-full px-3 py-[5px] text-[13px] font-medium border border-[#bbf7d0] bg-[#dcfce7] text-[#166534]">Git</span>
-                            </div>
-                        </div>
-                        <div>
-                            <strong className="![color:#991b1b]">❌ Missing Skills</strong>
-                            <div className="skill-list mt-[10px] flex flex-wrap gap-2">
-                                <span className="skill-tag skill-missing rounded-full px-3 py-[5px] text-[13px] font-medium border border-[#fecaca] bg-[#fee2e2] text-[#991b1b]">Node.js</span>
-                                <span className="skill-tag skill-missing rounded-full px-3 py-[5px] text-[13px] font-medium border border-[#fecaca] bg-[#fee2e2] text-[#991b1b]">MongoDB</span>
-                            </div>
-                        </div>
-                    </div>
+              <div className="dashboard-box rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">
+                <h3>Candidate Profile</h3>
+
+                <div className="![margin-top:10px]">
+                  <strong>Skills:</strong>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {(resume.skills || []).length ? (
+                      resume.skills.map((skill, index) => (
+                        <span className="rounded-[5px] bg-[#F8FAFC] px-[10px] py-[5px] text-xs" key={`${skill}-${index}`}>
+                          {skill}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-sm text-[#64748B]">No skills provided.</span>
+                    )}
+                  </div>
                 </div>
 
-                
-                <div className="dashboard-box rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">
-                    <h3>Candidate Profile</h3>
-                    <p className="![margin-top:10px]"><strong>Experience:</strong> 3 Years in Frontend Development</p>
-                    <p className="![margin-top:5px]"><strong>Education:</strong> B.Sc in CSE, University of Dhaka</p>
-                    <div className="![margin-top:15px]">
-                        <a href="#" className="btn btn-outline inline-flex cursor-pointer rounded-xl px-5 py-3 text-center font-semibold transition duration-300 border border-[#4F46E5] bg-transparent text-[#4F46E5] hover:bg-[#4F46E5] hover:text-white items-center justify-center shadow-sm hover:-translate-y-0.5 hover:shadow-md">Download CV (PDF)</a>
-                    </div>
+                <div className="![margin-top:16px]">
+                  <strong>Experience:</strong>
+                  {(resume.experience || []).length ? (
+                    <ul className="mt-2 flex flex-col gap-2 text-sm">
+                      {resume.experience.map((item, index) => (
+                        <li key={item?._id || `exp-${index}`}>
+                          {experienceText(item)}
+                          {item?.description ? <div className="text-[#64748B]">{item.description}</div> : null}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-1 text-sm text-[#64748B]">No experience provided.</p>
+                  )}
                 </div>
-            </main>
-        </div>
+
+                <div className="![margin-top:16px]">
+                  <strong>Education:</strong>
+                  {(resume.education || []).length ? (
+                    <ul className="mt-2 flex flex-col gap-2 text-sm">
+                      {resume.education.map((item, index) => (
+                        <li key={item?._id || `edu-${index}`}>{educationText(item)}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-1 text-sm text-[#64748B]">No education provided.</p>
+                  )}
+                </div>
+
+                {resume.summary ? (
+                  <div className="![margin-top:16px]">
+                    <strong>Summary:</strong>
+                    <p className="mt-1 text-sm text-[#475569]">{resume.summary}</p>
+                  </div>
+                ) : null}
+
+                <div className="![margin-top:20px] flex flex-wrap gap-3">
+                  {cvUrl ? (
+                    <>
+                      <a
+                        className="btn btn-primary inline-flex cursor-pointer items-center justify-center rounded-xl bg-[#4F46E5] px-5 py-3 text-center font-semibold text-white no-underline shadow-sm transition duration-300 hover:-translate-y-0.5 hover:bg-[#4338CA] hover:shadow-md"
+                        href={cvUrl}
+                        rel="noreferrer"
+                        target="_blank"
+                      >
+                        View CV
+                      </a>
+                      <a
+                        className="btn btn-outline inline-flex cursor-pointer items-center justify-center rounded-xl border border-[#4F46E5] bg-transparent px-5 py-3 text-center font-semibold text-[#4F46E5] no-underline shadow-sm transition duration-300 hover:-translate-y-0.5 hover:bg-[#4F46E5] hover:text-white hover:shadow-md"
+                        download={cvName}
+                        href={cvUrl}
+                      >
+                        Download CV
+                      </a>
+                    </>
+                  ) : (
+                    <span className="text-sm text-[#64748B]">No CV uploaded for this application.</span>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </main>
+      </div>
     </div>
-
-
-
-
-
-    </>
   );
 }

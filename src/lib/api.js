@@ -125,5 +125,6 @@ export const apiEndpoints = {
   unsaveJob: (jobId) => api(`/saved-jobs/${jobId}`, { method: 'DELETE' }),
   notifications: () => api('/notifications'),
   markNotificationRead: (id) => api(`/notifications/${id}/read`, { method: 'PATCH' }),
+  markAllNotificationsRead: () => api('/notifications/read-all', { method: 'PATCH' }),
   meta: () => api('/meta'),
 };

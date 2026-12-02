@@ -30,14 +30,7 @@ const pick = (source, fields) => {
   const output = {};
   for (const field of fields) {
     const value = field.split('.').reduce((acc, part) => acc?.[part], source);
-    if (value !== undefined) {
-      const keys = field.split('.');
-      let target = output;
-      keys.forEach((key, index) => {
-        if (index === keys.length - 1) target[key] = value;
-        else target = target[key] ||= {};
-      });
-    }
+    if (value !== undefined) output[field] = value;
   }
   return output;
 };
@@ -100,6 +93,13 @@ export const updateResume = asyncHandler(async (req, res) => {
   return sendSuccess(res, user.resume, 'Resume updated successfully');
 });
 
+const removeStoredResumeFile = async (resumeUrl) => {
+  if (!resumeUrl || !resumeUrl.startsWith('/uploads/')) return;
+  const fileName = path.basename(resumeUrl);
+  if (!fileName || fileName.includes('..')) return;
+  await unlink(path.join(uploadDir, fileName)).catch(() => {});
+};
+
 export const uploadResume = asyncHandler(async (req, res) => {
   if (!req.file) throw badRequest('Please select a PDF file to upload');
 
@@ -118,14 +118,29 @@ export const uploadResume = asyncHandler(async (req, res) => {
 
   // Remove the previous CV only when it was stored by this upload endpoint.
   const previousUrl = req.user.resume?.resumeUrl;
-  if (previousUrl && previousUrl !== resumeUrl && previousUrl.startsWith('/uploads/')) {
-    const previousName = path.basename(previousUrl);
-    if (previousName && !previousName.includes('..')) {
-      await unlink(path.join(uploadDir, previousName)).catch(() => {});
-    }
+  if (previousUrl && previousUrl !== resumeUrl) {
+    await removeStoredResumeFile(previousUrl);
   }
 
   return sendSuccess(res, user.resume, 'CV uploaded successfully');
+});
+
+export const deleteResume = asyncHandler(async (req, res) => {
+  const previousUrl = req.user.resume?.resumeUrl;
+  const user = await User.findByIdAndUpdate(
+    req.user._id,
+    {
+      $unset: {
+        'resume.resumeUrl': '',
+        'resume.resumeFileName': '',
+        'resume.resumeUploadedAt': '',
+      },
+    },
+    { new: true, runValidators: true }
+  );
+
+  await removeStoredResumeFile(previousUrl);
+  return sendSuccess(res, user.resume, 'CV deleted successfully');
 });
 
 export const getSeekerStats = asyncHandler(async (req, res) => {

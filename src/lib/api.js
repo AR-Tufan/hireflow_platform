@@ -93,6 +93,7 @@ export const apiEndpoints = {
   resume: () => api('/users/me/resume'),
   updateResume: (data) => api('/users/me/resume', { method: 'PUT', body: data }),
   uploadResume: (formData) => api('/users/me/resume/upload', { method: 'POST', body: formData }),
+  deleteResume: () => api('/users/me/resume', { method: 'DELETE' }),
   jobs: (query = '') => api(`/jobs${query}`),
   job: (id) => api(`/jobs/${id}`),
   apply: (jobId, data) => api(`/applications/apply/${jobId}`, { method: 'POST', body: data }),

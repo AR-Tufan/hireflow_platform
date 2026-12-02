@@ -6,6 +6,7 @@ import {
   getResume,
   updateResume,
   uploadResume,
+  deleteResume,
   getSeekerStats,
   getEmployerStats,
   getUserById,
@@ -24,6 +25,7 @@ router.patch('/me/password', [passwordRule('currentPassword'), passwordRule('new
 router.get('/me/resume', getResume);
 router.put('/me/resume', updateResume);
 router.post('/me/resume/upload', cvUpload.single('resume'), uploadResume);
+router.delete('/me/resume', deleteResume);
 router.get('/me/stats', getSeekerStats);
 router.get('/me/employer-stats', getEmployerStats);
 router.get('/:id', objectIdParam(), validate, getUserById);

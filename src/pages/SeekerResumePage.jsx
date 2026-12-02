@@ -34,6 +34,7 @@ export default function SeekerResumePage() {
 
   const [selectedFile, setSelectedFile] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [uploadSuccess, setUploadSuccess] = useState("");
 
@@ -94,6 +95,28 @@ export default function SeekerResumePage() {
       setUploadError(getErrorMessage(err));
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!resume.resumeUrl) return;
+    if (!window.confirm("Delete your current CV? You can upload a new one afterward.")) return;
+
+    setDeleting(true);
+    setUploadError("");
+    setUploadSuccess("");
+
+    try {
+      const response = await apiEndpoints.deleteResume();
+      setData({ ...data, data: response.data });
+      await refreshUser();
+      setSelectedFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      setUploadSuccess(response.message || "CV deleted successfully.");
+    } catch (err) {
+      setUploadError(getErrorMessage(err));
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -201,24 +224,34 @@ export default function SeekerResumePage() {
                   </p>
                 )}
 
-                <div className="mt-4 flex flex-wrap items-center gap-4">
+                <div className="mt-4 flex flex-wrap items-center gap-3">
                   <button
                     className={primaryButtonClass}
-                    disabled={uploading || !selectedFile}
+                    disabled={uploading || deleting || !selectedFile}
                     onClick={handleUpload}
                     type="button"
                   >
-                    {uploading ? "Uploading..." : "Upload CV"}
+                    {uploading ? "Uploading..." : resume.resumeUrl ? "Replace CV" : "Upload CV"}
                   </button>
                   {resume.resumeUrl && (
-                    <a
-                      className="font-semibold text-[#4F46E5] underline underline-offset-4"
-                      href={resumeFileUrl(resume.resumeUrl)}
-                      rel="noreferrer"
-                      target="_blank"
-                    >
-                      View / Download current CV
-                    </a>
+                    <>
+                      <a
+                        className={outlineButtonClass}
+                        href={resumeFileUrl(resume.resumeUrl)}
+                        rel="noreferrer"
+                        target="_blank"
+                      >
+                        View CV
+                      </a>
+                      <button
+                        className="inline-flex cursor-pointer items-center justify-center rounded-xl border border-red-200 bg-red-50 px-5 py-3 text-center font-semibold text-red-600 shadow-sm transition duration-300 hover:-translate-y-0.5 hover:bg-red-100 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0"
+                        disabled={uploading || deleting}
+                        onClick={handleDelete}
+                        type="button"
+                      >
+                        {deleting ? "Deleting..." : "Delete CV"}
+                      </button>
+                    </>
                   )}
                 </div>
 

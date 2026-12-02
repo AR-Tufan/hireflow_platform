@@ -34,10 +34,15 @@ export function errorHandler(err, req, res, next) {
 
   if (!(error instanceof ApiError)) {
     if (err instanceof multer.MulterError) {
-      error =
-        err.code === 'LIMIT_FILE_SIZE'
-          ? new ApiError(400, 'Your CV must be 5MB or smaller')
-          : new ApiError(400, err.message);
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        const message =
+          err.field === 'logo'
+            ? 'Your company logo must be 2MB or smaller'
+            : 'Your CV must be 5MB or smaller';
+        error = new ApiError(400, message);
+      } else {
+        error = new ApiError(400, err.message);
+      }
     } else {
       error = handleMongooseError(err) || new ApiError(500, 'Something went wrong');
     }

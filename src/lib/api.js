@@ -85,6 +85,19 @@ export function resumeFileUrl(url) {
   return `${API_ORIGIN}${url.startsWith("/") ? url : `/${url}`}`;
 }
 
+export function companyLogoUrl(logo) {
+  if (!logo) return "";
+  const value = String(logo).trim();
+  if (/^https?:\/\//i.test(value)) return value;
+  if (value.startsWith("/uploads/logos/")) {
+    const fileName = value.split("/").filter(Boolean).pop();
+    const base = BASE_URL.replace(/\/$/, "");
+    return fileName ? `${base}/companies/logo/${encodeURIComponent(fileName)}` : "";
+  }
+  // Data URLs are not stored by the API, and unknown paths must not become links.
+  return "";
+}
+
 export function getErrorMessage(error) {
   const details = Array.isArray(error.details)
     ? error.details.map((item) => (typeof item === 'string' ? item : item?.msg || item?.message)).filter(Boolean)
@@ -120,6 +133,10 @@ export const apiEndpoints = {
   jobApplicants: (jobId, query = '') => api(`/jobs/${jobId}/applicants${query}`),
   seekerStats: () => api('/users/me/stats'),
   employerStats: () => api('/users/me/employer-stats'),
+  myCompany: () => api('/companies/me'),
+  createCompany: (data) => api('/companies', { method: 'POST', body: data }),
+  updateMyCompany: (data) => api('/companies/me', { method: 'PUT', body: data }),
+  uploadCompanyLogo: (formData) => api('/companies/me/logo', { method: 'POST', body: formData }),
   savedJobs: () => api('/saved-jobs'),
   saveJob: (jobId) => api('/saved-jobs', { method: 'POST', body: { job: jobId } }),
   unsaveJob: (jobId) => api(`/saved-jobs/${jobId}`, { method: 'DELETE' }),

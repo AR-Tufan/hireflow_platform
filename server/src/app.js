@@ -3,7 +3,6 @@ import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import morgan from 'morgan';
 import { env } from './config/env.js';
-import { uploadDir } from './config/upload.js';
 import { notFoundHandler, errorHandler } from './middleware/error.js';
 import apiRoutes from './routes/index.js';
 
@@ -24,7 +23,6 @@ app.use(
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(cookieParser());
-app.use('/uploads', express.static(uploadDir));
 
 if (env.nodeEnv === 'development') app.use(morgan('dev'));
 

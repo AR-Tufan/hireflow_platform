@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Sidebar from "../components/Sidebar";
 import { FormMessage, submitButtonClass } from "../components/AuthUi";
 import { useAuth } from "../context/AuthContext";
-import { apiEndpoints, getErrorMessage, resumeFileUrl } from "../lib/api";
+import { apiEndpoints, getErrorMessage } from "../lib/api";
 
 const fieldClass =
   "[&_label]:mb-2 [&_label]:block [&_label]:text-sm [&_label]:font-medium [&_input]:w-full [&_input]:rounded-lg [&_input]:border [&_input]:border-[#E2E8F0] [&_input]:p-3 [&_input]:outline-none [&_input]:font-[Manrope,sans-serif] [&_textarea]:w-full [&_textarea]:rounded-lg [&_textarea]:border [&_textarea]:border-[#E2E8F0] [&_textarea]:p-3 [&_textarea]:font-[Manrope,sans-serif] [&_input:focus]:border-[#4F46E5] [&_input:focus]:ring-4 [&_input:focus]:ring-indigo-100 [&_textarea:focus]:border-[#4F46E5] [&_textarea:focus]:ring-4 [&_textarea:focus]:ring-indigo-100";
@@ -253,11 +253,18 @@ export default function SeekerProfilePage() {
                   <>
                     <a
                       className={outlineButtonClass}
-                      href={resumeFileUrl(user.resume.resumeUrl)}
+                      href={apiEndpoints.myResumeFile()}
                       rel="noreferrer"
                       target="_blank"
                     >
                       View CV
+                    </a>
+                    <a
+                      className={outlineButtonClass}
+                      download={user.resume.resumeFileName || "resume.pdf"}
+                      href={apiEndpoints.myResumeFile(true)}
+                    >
+                      Download CV
                     </a>
                     <button
                       className="inline-flex cursor-pointer items-center justify-center rounded-xl border border-red-200 bg-red-50 px-5 py-3 text-center font-semibold text-red-600 shadow-sm transition duration-300 hover:-translate-y-0.5 hover:bg-red-100 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0"

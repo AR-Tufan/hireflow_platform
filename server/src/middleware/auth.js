@@ -7,7 +7,9 @@ import { unauthorized, forbidden } from '../utils/apiError.js';
 function extractToken(req) {
   const header = req.headers.authorization || '';
   if (header.startsWith('Bearer ')) return header.slice(7).trim();
-  return req.cookies?.token || null;
+  if (req.cookies?.token) return req.cookies.token;
+  const queryToken = req.query?.token;
+  return typeof queryToken === 'string' && queryToken ? queryToken : null;
 }
 
 export const protect = asyncHandler(async (req, res, next) => {

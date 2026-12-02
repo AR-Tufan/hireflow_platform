@@ -68,9 +68,20 @@ export async function api(path, { method = 'GET', body, headers = {}, ...options
   return payload;
 }
 
+export function apiFileUrl(path) {
+  if (!path) return "";
+  const token = getToken();
+  const base = `${BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
+  if (!token) return base;
+  const sep = base.includes("?") ? "&" : "?";
+  return `${base}${sep}token=${encodeURIComponent(token)}`;
+}
+
 export function resumeFileUrl(url) {
   if (!url) return "";
   if (/^https?:\/\//i.test(url)) return url;
+  // Legacy public uploads are no longer served statically; callers should prefer secure endpoint helpers.
+  if (url.startsWith("/uploads/")) return "";
   return `${API_ORIGIN}${url.startsWith("/") ? url : `/${url}`}`;
 }
 
@@ -94,6 +105,9 @@ export const apiEndpoints = {
   updateResume: (data) => api('/users/me/resume', { method: 'PUT', body: data }),
   uploadResume: (formData) => api('/users/me/resume/upload', { method: 'POST', body: formData }),
   deleteResume: () => api('/users/me/resume', { method: 'DELETE' }),
+  myResumeFile: (download = false) => apiFileUrl(`/users/me/resume/file${download ? "?download=true" : ""}`),
+  applicationResumeFile: (id, download = false) =>
+    apiFileUrl(`/users/applications/${id}/resume${download ? "?download=true" : ""}`),
   jobs: (query = '') => api(`/jobs${query}`),
   job: (id) => api(`/jobs/${id}`),
   apply: (jobId, data) => api(`/applications/apply/${jobId}`, { method: 'POST', body: data }),

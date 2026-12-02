@@ -72,7 +72,10 @@ describe('Seeker resume upload and education', () => {
     assert.equal(saved.body.data.resumeUrl, uploadedUrl);
     assert.ok(saved.body.data.resumeUploadedAt);
 
-    const file = await request(app).get(uploadedUrl).expect(200);
+    const file = await request(app)
+      .get('/api/users/me/resume/file')
+      .set('Authorization', auth(seekerToken))
+      .expect(200);
     assert.match(file.headers['content-type'], /application\/pdf/);
   });
 

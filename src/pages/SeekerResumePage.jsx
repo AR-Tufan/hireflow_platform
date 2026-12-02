@@ -4,7 +4,7 @@ import { ErrorState, LoadingState } from "../components/AsyncState";
 import { FormMessage } from "../components/AuthUi";
 import { useAuth } from "../context/AuthContext";
 import { useApiData } from "../hooks/useApiData";
-import { apiEndpoints, getErrorMessage, resumeFileUrl } from "../lib/api";
+import { apiEndpoints, getErrorMessage } from "../lib/api";
 import { formatDate } from "../lib/format";
 
 const MAX_CV_SIZE = 5 * 1024 * 1024;
@@ -237,11 +237,14 @@ export default function SeekerResumePage() {
                     <>
                       <a
                         className={outlineButtonClass}
-                        href={resumeFileUrl(resume.resumeUrl)}
+                        href={apiEndpoints.myResumeFile()}
                         rel="noreferrer"
                         target="_blank"
                       >
                         View CV
+                      </a>
+                      <a className={outlineButtonClass} download={resume.resumeFileName || "resume.pdf"} href={apiEndpoints.myResumeFile(true)}>
+                        Download CV
                       </a>
                       <button
                         className="inline-flex cursor-pointer items-center justify-center rounded-xl border border-red-200 bg-red-50 px-5 py-3 text-center font-semibold text-red-600 shadow-sm transition duration-300 hover:-translate-y-0.5 hover:bg-red-100 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0"

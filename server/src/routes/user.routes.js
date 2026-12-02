@@ -9,6 +9,8 @@ import {
   deleteResume,
   getSeekerStats,
   getEmployerStats,
+  getMyResumeFile,
+  getApplicationResumeFile,
   getUserById,
 } from '../controllers/user.controller.js';
 import { protect } from '../middleware/auth.js';
@@ -23,9 +25,11 @@ router.use(protect);
 router.patch('/me', updateMe);
 router.patch('/me/password', [passwordRule('currentPassword'), passwordRule('newPassword')], validate, changePassword);
 router.get('/me/resume', getResume);
+router.get('/me/resume/file', getMyResumeFile);
 router.put('/me/resume', updateResume);
 router.post('/me/resume/upload', cvUpload.single('resume'), uploadResume);
 router.delete('/me/resume', deleteResume);
+router.get('/applications/:id/resume', objectIdParam(), validate, getApplicationResumeFile);
 router.get('/me/stats', getSeekerStats);
 router.get('/me/employer-stats', getEmployerStats);
 router.get('/:id', objectIdParam(), validate, getUserById);

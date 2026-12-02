@@ -1,11 +1,12 @@
 import { unlink } from 'node:fs/promises';
+import fs from 'node:fs';
 import path from 'node:path';
 import User from '../models/User.js';
 import Job from '../models/Job.js';
 import Application from '../models/Application.js';
 import Interview from '../models/Interview.js';
 import { publicUser } from '../middleware/auth.js';
-import { badRequest, conflict, notFound } from '../utils/apiError.js';
+import { badRequest, conflict, forbidden, notFound } from '../utils/apiError.js';
 import { sendSuccess } from '../utils/response.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { uploadDir } from '../config/upload.js';
@@ -171,6 +172,59 @@ export const getEmployerStats = asyncHandler(async (req, res) => {
     { activeJobs, totalApplicants, interviewsScheduled, company },
     'Employer dashboard statistics'
   );
+});
+
+const safeResumeFileName = (resumeUrl) => {
+  if (!resumeUrl || !resumeUrl.startsWith('/uploads/')) return null;
+  const fileName = path.basename(resumeUrl);
+  if (!fileName || fileName.includes('..') || fileName.includes('/') || fileName.includes('\\')) {
+    return null;
+  }
+  return fileName;
+};
+
+const sendResumeFile = (res, resumeUrl, resumeFileName, download) => {
+  const fileName = safeResumeFileName(resumeUrl);
+  if (!fileName) throw notFound('CV file not found');
+
+  const resolved = path.resolve(uploadDir, fileName);
+  const base = path.resolve(uploadDir);
+  if (!resolved.startsWith(`${base}${path.sep}`)) throw notFound('CV file not found');
+  if (!fs.existsSync(resolved)) throw notFound('CV file not found');
+
+  const name = path.basename(resumeFileName || fileName).replace(/["\r\n]/g, '');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader(
+    'Content-Disposition',
+    `${download ? 'attachment' : 'inline'}; filename="${name || 'resume.pdf'}"`
+  );
+  return res.sendFile(resolved);
+};
+
+export const getMyResumeFile = asyncHandler(async (req, res) => {
+  const resumeUrl = req.user.resume?.resumeUrl;
+  if (!resumeUrl) throw notFound('No CV uploaded');
+  return sendResumeFile(res, resumeUrl, req.user.resume?.resumeFileName, req.query.download === 'true');
+});
+
+export const getApplicationResumeFile = asyncHandler(async (req, res) => {
+  const application = await Application.findById(req.params.id).populate('applicant', 'resume');
+  if (!application) throw notFound('Application not found');
+
+  const isApplicant =
+    String(application.applicant?._id || application.applicant) === String(req.user._id);
+  const isEmployer = String(application.employer) === String(req.user._id);
+  if (!isApplicant && !isEmployer && req.user.role !== 'admin') {
+    throw forbidden('Not allowed to access this CV');
+  }
+
+  const resumeUrl = application.resumeUrl || application.applicant?.resume?.resumeUrl;
+  if (!resumeUrl) throw notFound('No CV uploaded for this application');
+
+  const resumeFileName =
+    application.applicant?.resume?.resumeFileName || path.basename(resumeUrl);
+  return sendResumeFile(res, resumeUrl, resumeFileName, req.query.download === 'true');
 });
 
 export const getUserById = asyncHandler(async (req, res) => {

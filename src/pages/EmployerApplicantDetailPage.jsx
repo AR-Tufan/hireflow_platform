@@ -5,7 +5,7 @@ import { EmptyState, ErrorState, LoadingState } from "../components/AsyncState";
 import { FormMessage } from "../components/AuthUi";
 import StatusBadge from "../components/StatusBadge";
 import { useApiData } from "../hooks/useApiData";
-import { apiEndpoints, getErrorMessage, resumeFileUrl } from "../lib/api";
+import { apiEndpoints, getErrorMessage } from "../lib/api";
 import { formatDate } from "../lib/format";
 
 function matchLabel(score) {
@@ -44,7 +44,9 @@ export default function EmployerApplicantDetailPage() {
   const job = application?.job || {};
   const score = Math.max(0, Math.min(100, Number(application?.matchScore) || 0));
   const match = matchLabel(score);
-  const cvUrl = resumeFileUrl(application?.resumeUrl || resume?.resumeUrl || "");
+  const hasCv = Boolean(application?.resumeUrl || resume?.resumeUrl);
+  const cvViewUrl = hasCv ? apiEndpoints.applicationResumeFile(id) : "";
+  const cvDownloadUrl = hasCv ? apiEndpoints.applicationResumeFile(id, true) : "";
   const cvName = resume?.resumeFileName || "Candidate CV";
 
   async function handleStatus(nextAction) {
@@ -223,11 +225,11 @@ export default function EmployerApplicantDetailPage() {
                 ) : null}
 
                 <div className="![margin-top:20px] flex flex-wrap gap-3">
-                  {cvUrl ? (
+                  {hasCv ? (
                     <>
                       <a
                         className="btn btn-primary inline-flex cursor-pointer items-center justify-center rounded-xl bg-[#4F46E5] px-5 py-3 text-center font-semibold text-white no-underline shadow-sm transition duration-300 hover:-translate-y-0.5 hover:bg-[#4338CA] hover:shadow-md"
-                        href={cvUrl}
+                        href={cvViewUrl}
                         rel="noreferrer"
                         target="_blank"
                       >
@@ -236,7 +238,7 @@ export default function EmployerApplicantDetailPage() {
                       <a
                         className="btn btn-outline inline-flex cursor-pointer items-center justify-center rounded-xl border border-[#4F46E5] bg-transparent px-5 py-3 text-center font-semibold text-[#4F46E5] no-underline shadow-sm transition duration-300 hover:-translate-y-0.5 hover:bg-[#4F46E5] hover:text-white hover:shadow-md"
                         download={cvName}
-                        href={cvUrl}
+                        href={cvDownloadUrl}
                       >
                         Download CV
                       </a>

@@ -7,6 +7,8 @@ import {
   setUserStatus,
   listEmployers,
   verifyEmployer,
+  getEmployerDocuments,
+  getEmployerDocumentFile,
   listAdminJobs,
   removeJob,
   getReports,
@@ -26,9 +28,19 @@ router.get('/employers', listEmployers);
 router.patch(
   '/employers/:id/verify',
   objectIdParam(),
-  [body('status').optional().isIn(['verify', 'reject', 'verified', 'rejected'])],
+  [
+    body('status').optional().isIn(['verify', 'reject', 'verified', 'rejected']),
+    body('reason').optional().trim().isLength({ max: 500 }).withMessage('Reason is too long'),
+  ],
   validate,
   verifyEmployer
+);
+router.get('/employers/:id/documents', objectIdParam(), validate, getEmployerDocuments);
+router.get(
+  '/employers/:id/documents/:documentId/file',
+  [objectIdParam('id'), objectIdParam('documentId')],
+  validate,
+  getEmployerDocumentFile
 );
 router.get('/jobs', listAdminJobs);
 router.delete('/jobs/:id', objectIdParam(), validate, removeJob);

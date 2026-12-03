@@ -2,6 +2,29 @@ import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
 
+const verificationDocumentSchema = new Schema(
+  {
+    originalName: { type: String, required: true, trim: true },
+    storedName: { type: String, required: true },
+    mimeType: { type: String, required: true },
+    size: { type: Number, required: true },
+    status: {
+      type: String,
+      enum: ['pending', 'verified', 'rejected'],
+      default: 'pending',
+    },
+    rejectionReason: { type: String, trim: true, default: '' },
+    reviewedAt: { type: Date },
+  },
+  { timestamps: true }
+);
+
+verificationDocumentSchema.methods.toJSON = function () {
+  const obj = this.toObject();
+  delete obj.storedName;
+  return obj;
+};
+
 const companySchema = new Schema(
   {
     name: {
@@ -30,6 +53,7 @@ const companySchema = new Schema(
       twitter: { type: String, trim: true, default: '' },
     },
     isVerified: { type: Boolean, default: false },
+    verificationDocuments: { type: [verificationDocumentSchema], default: [] },
   },
   { timestamps: true }
 );
@@ -47,6 +71,15 @@ companySchema.pre('validate', function (next) {
 companySchema.methods.toJSON = function () {
   const obj = this.toObject();
   delete obj.__v;
+  if (Array.isArray(obj.verificationDocuments)) {
+    obj.verificationDocuments = obj.verificationDocuments.map(
+      ({ storedName, _id, createdAt, ...doc }) => ({
+        id: String(_id),
+        uploadedAt: createdAt || null,
+        ...doc,
+      })
+    );
+  }
   return obj;
 };
 

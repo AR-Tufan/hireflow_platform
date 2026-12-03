@@ -60,6 +60,28 @@ export const logoUpload = multer({
   },
 });
 
+const MAX_VERIFICATION_DOCUMENT_SIZE = 5 * 1024 * 1024;
+const VERIFICATION_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+]);
+
+// Verification documents stay in memory until the magic-byte check passes.
+// Nothing is written to disk for a rejected upload.
+export const verificationDocumentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_VERIFICATION_DOCUMENT_SIZE, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (!VERIFICATION_MIME_TYPES.has(file.mimetype)) {
+      return cb(
+        new ApiError(400, 'Only PDF, JPG, JPEG and PNG verification documents are accepted')
+      );
+    }
+    return cb(null, true);
+  },
+});
+
 // Validate the actual file signature so a spoofed image/png mimetype cannot
 // smuggle arbitrary bytes into the publicly-served logo directory.
 export function detectImageExtension(buffer) {

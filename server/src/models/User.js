@@ -86,6 +86,7 @@ const userSchema = new Schema(
         return this.role === 'employer' ? 'pending' : 'verified';
       },
     },
+    verificationRejectionReason: { type: String, trim: true, default: '' },
     company: { type: Schema.Types.ObjectId, ref: 'Company', default: null },
     companyName: { type: String, trim: true, default: '' },
     resume: { type: resumeSchema, default: () => ({}) },

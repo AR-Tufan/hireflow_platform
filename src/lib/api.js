@@ -77,6 +77,36 @@ export function apiFileUrl(path) {
   return `${base}${sep}token=${encodeURIComponent(token)}`;
 }
 
+// Fetch a private file with the Authorization header and return a temporary
+// object URL. This keeps the session token out of browser history and logs.
+export async function privateFileObjectUrl(path) {
+  const token = getToken();
+  const response = await fetch(`${BASE_URL}${path.startsWith("/") ? path : `/${path}`}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    const error = new Error(payload.message || `Request failed (${response.status})`);
+    error.status = response.status;
+    error.details = payload.details;
+    throw error;
+  }
+
+  return URL.createObjectURL(await response.blob());
+}
+
+export function triggerBrowserDownload(url, fileName) {
+  if (!url) return;
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = fileName || "download";
+  anchor.rel = "noopener";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
 export function resumeFileUrl(url) {
   if (!url) return "";
   if (/^https?:\/\//i.test(url)) return url;
@@ -137,6 +167,12 @@ export const apiEndpoints = {
   createCompany: (data) => api('/companies', { method: 'POST', body: data }),
   updateMyCompany: (data) => api('/companies/me', { method: 'PUT', body: data }),
   uploadCompanyLogo: (formData) => api('/companies/me/logo', { method: 'POST', body: formData }),
+  uploadVerificationDocument: (formData) =>
+    api('/companies/me/verification-documents', { method: 'POST', body: formData }),
+  deleteVerificationDocument: (id) =>
+    api(`/companies/me/verification-documents/${id}`, { method: 'DELETE' }),
+  myVerificationDocumentFile: (id) =>
+    `/companies/me/verification-documents/${id}/file`,
   savedJobs: () => api('/saved-jobs'),
   saveJob: (jobId) => api('/saved-jobs', { method: 'POST', body: { job: jobId } }),
   unsaveJob: (jobId) => api(`/saved-jobs/${jobId}`, { method: 'DELETE' }),
@@ -150,8 +186,14 @@ export const apiEndpoints = {
   adminSetUserStatus: (id, isActive) =>
     api(`/admin/users/${id}/status`, { method: 'PATCH', body: { isActive } }),
   adminEmployers: (query = '') => api(`/admin/employers${query}`),
-  adminVerifyEmployer: (id, status) =>
-    api(`/admin/employers/${id}/verify`, { method: 'PATCH', body: { status } }),
+  adminVerifyEmployer: (id, status, reason = '') =>
+    api(`/admin/employers/${id}/verify`, {
+      method: 'PATCH',
+      body: { status, ...(reason ? { reason } : {}) },
+    }),
+  adminEmployerDocuments: (id) => api(`/admin/employers/${id}/documents`),
+  adminEmployerDocumentFile: (id, documentId) =>
+    `/admin/employers/${id}/documents/${documentId}/file`,
   adminJobs: (query = '') => api(`/admin/jobs${query}`),
   adminRemoveJob: (id) => api(`/admin/jobs/${id}`, { method: 'DELETE' }),
   adminReports: () => api('/admin/reports'),

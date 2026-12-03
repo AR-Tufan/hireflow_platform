@@ -9,6 +9,12 @@ import { sendSuccess } from '../utils/response.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { getPagination, buildMeta } from '../utils/query.js';
 import { detectImageExtension, logoUploadDir } from '../config/upload.js';
+import {
+  deleteStoredDocument,
+  findVerificationDocument,
+  sendVerificationDocumentFile,
+  storeVerificationDocument,
+} from '../utils/verificationDocuments.js';
 
 const COMPANY_FIELDS = [
   'name',
@@ -92,6 +98,7 @@ export const listCompanies = asyncHandler(async (req, res) => {
 
   const [companies, total] = await Promise.all([
     Company.find(filter)
+      .select('-verificationDocuments')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
@@ -104,10 +111,9 @@ export const listCompanies = asyncHandler(async (req, res) => {
 
 export const getCompany = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const company = await Company.findOne({ $or: [{ _id: id }, { slug: id }] }).populate(
-    'owner',
-    'name email role'
-  );
+  const company = await Company.findOne({ $or: [{ _id: id }, { slug: id }] })
+    .select('-verificationDocuments')
+    .populate('owner', 'name email role');
   if (!company) throw notFound('Company not found');
 
   const jobCount = await Job.countDocuments({ company: company._id, status: 'Active' });
@@ -119,6 +125,50 @@ export const getMyCompany = asyncHandler(async (req, res) => {
   const company = await Company.findById(req.user.company);
   if (!company) throw notFound('Company not found');
   return sendSuccess(res, company, 'My company');
+});
+
+export const uploadVerificationDocument = asyncHandler(async (req, res) => {
+  const company = req.user.company ? await Company.findById(req.user.company) : null;
+  if (!company) throw notFound('You do not have a company profile yet');
+  if ((company.verificationDocuments?.length || 0) >= 10) {
+    throw badRequest('You can upload up to 10 verification documents');
+  }
+
+  const stored = await storeVerificationDocument(req.file);
+  company.verificationDocuments.push(stored);
+
+  try {
+    await company.save();
+  } catch (error) {
+    await deleteStoredDocument(stored.storedName).catch(() => {});
+    throw error;
+  }
+
+  return sendSuccess(res, company, 'Verification document uploaded successfully', 201);
+});
+
+export const getMyVerificationDocumentFile = asyncHandler(async (req, res) => {
+  const company = req.user.company ? await Company.findById(req.user.company) : null;
+  if (!company) throw notFound('You do not have a company profile yet');
+
+  const document = findVerificationDocument(company, req.params.documentId);
+  if (!document) throw notFound('Verification document not found');
+
+  return sendVerificationDocumentFile(res, document, req.query.download === 'true');
+});
+
+export const deleteMyVerificationDocument = asyncHandler(async (req, res) => {
+  const company = req.user.company ? await Company.findById(req.user.company) : null;
+  if (!company) throw notFound('You do not have a company profile yet');
+
+  const document = findVerificationDocument(company, req.params.documentId);
+  if (!document) throw notFound('Verification document not found');
+
+  company.verificationDocuments.pull(document._id);
+  await company.save();
+  await deleteStoredDocument(document.storedName).catch(() => {});
+
+  return sendSuccess(res, company, 'Verification document removed successfully');
 });
 
 export const createCompany = asyncHandler(async (req, res) => {
@@ -238,9 +288,17 @@ export const deleteCompany = asyncHandler(async (req, res) => {
   if (!canManageCompany(req, company)) throw forbidden('Not allowed to delete this company');
 
   const logo = company.logo;
+  const verificationDocuments = (company.verificationDocuments || []).map((document) => ({
+    storedName: document.storedName,
+  }));
   await Job.deleteMany({ company: company._id });
   await User.updateMany({ company: company._id }, { $set: { company: null } });
   await company.deleteOne();
   await removeStoredLogo(logo, company._id);
+  await Promise.all(
+    verificationDocuments.map((document) =>
+      deleteStoredDocument(document.storedName).catch(() => {})
+    )
+  );
   return sendSuccess(res, null, 'Company and its jobs deleted');
 });

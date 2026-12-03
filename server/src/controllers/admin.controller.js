@@ -8,6 +8,11 @@ import { notFound } from '../utils/apiError.js';
 import { sendSuccess } from '../utils/response.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { getPagination, buildMeta, parseBoolean } from '../utils/query.js';
+import {
+  findVerificationDocument,
+  sendVerificationDocumentFile,
+  serializeDocument,
+} from '../utils/verificationDocuments.js';
 
 export const getAdminStats = asyncHandler(async (req, res) => {
   const [
@@ -107,7 +112,9 @@ export const listEmployers = asyncHandler(async (req, res) => {
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
-      .select('name email companyName company verificationStatus isActive createdAt')
+      .select(
+        'name email companyName company verificationStatus verificationRejectionReason isActive createdAt'
+      )
       .populate('company', 'name industry location website isVerified'),
     User.countDocuments(filter),
   ]);
@@ -118,17 +125,26 @@ export const listEmployers = asyncHandler(async (req, res) => {
 export const verifyEmployer = asyncHandler(async (req, res) => {
   const decision = String(req.body.status || req.body.decision || '').toLowerCase();
   const verificationStatus = decision === 'reject' ? 'rejected' : 'verified';
+  const rejectionReason =
+    verificationStatus === 'rejected' ? String(req.body.reason || '').trim().slice(0, 500) : '';
 
   const user = await User.findOne({ _id: req.params.id, role: 'employer' });
   if (!user) throw notFound('Employer not found');
   user.verificationStatus = verificationStatus;
+  user.verificationRejectionReason = rejectionReason;
   await user.save({ validateBeforeSave: false });
 
   if (user.company) {
-    await Company.updateOne(
-      { _id: user.company },
-      { $set: { isVerified: verificationStatus === 'verified' } }
-    );
+    const company = await Company.findById(user.company);
+    if (company) {
+      company.isVerified = verificationStatus === 'verified';
+      (company.verificationDocuments || []).forEach((document) => {
+        document.status = verificationStatus;
+        document.rejectionReason = rejectionReason;
+        document.reviewedAt = new Date();
+      });
+      await company.save();
+    }
   }
 
   await Notification.create({
@@ -138,10 +154,64 @@ export const verifyEmployer = asyncHandler(async (req, res) => {
     message:
       verificationStatus === 'verified'
         ? 'Your employer account has been verified. You can now post jobs.'
-        : 'Your employer verification was rejected. Please check your details and try again.',
+        : rejectionReason
+          ? `Your employer verification was rejected. Reason: ${rejectionReason}`
+          : 'Your employer verification was rejected. Please check your details and try again.',
   });
 
   return sendSuccess(res, user, `Employer ${verificationStatus} successfully`);
+});
+
+export const getEmployerDocuments = asyncHandler(async (req, res) => {
+  const employer = await User.findOne({ _id: req.params.id, role: 'employer' }).select(
+    'name email companyName company verificationStatus verificationRejectionReason createdAt'
+  );
+  if (!employer) throw notFound('Employer not found');
+
+  const company = employer.company ? await Company.findById(employer.company) : null;
+  const documents = company
+    ? (company.verificationDocuments || []).map((document) => serializeDocument(document))
+    : [];
+
+  return sendSuccess(
+    res,
+    {
+      employer: {
+        _id: employer._id,
+        name: employer.name,
+        email: employer.email,
+        companyName: employer.companyName,
+        verificationStatus: employer.verificationStatus,
+        verificationRejectionReason: employer.verificationRejectionReason || '',
+        createdAt: employer.createdAt,
+      },
+      company: company
+        ? {
+            _id: company._id,
+            name: company.name,
+            industry: company.industry,
+            location: company.location,
+            website: company.website,
+            isVerified: company.isVerified,
+          }
+        : null,
+      documents,
+    },
+    'Employer verification documents'
+  );
+});
+
+export const getEmployerDocumentFile = asyncHandler(async (req, res) => {
+  const employer = await User.findOne({ _id: req.params.id, role: 'employer' }).select('company');
+  if (!employer) throw notFound('Employer not found');
+
+  const company = employer.company ? await Company.findById(employer.company) : null;
+  if (!company) throw notFound('Company profile not found');
+
+  const document = findVerificationDocument(company, req.params.documentId);
+  if (!document) throw notFound('Verification document not found');
+
+  return sendVerificationDocumentFile(res, document, req.query.download === 'true');
 });
 
 export const listAdminJobs = asyncHandler(async (req, res) => {

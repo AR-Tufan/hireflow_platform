@@ -9,12 +9,15 @@ import {
   uploadCompanyLogo,
   getCompanyLogo,
   deleteCompany,
+  uploadVerificationDocument,
+  getMyVerificationDocumentFile,
+  deleteMyVerificationDocument,
 } from '../controllers/company.controller.js';
 import { protect, authorize } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { objectIdParam } from '../validators/common.js';
 import { notFound } from '../utils/apiError.js';
-import { logoUpload } from '../config/upload.js';
+import { logoUpload, verificationDocumentUpload } from '../config/upload.js';
 
 const router = Router();
 
@@ -145,6 +148,26 @@ router.post(
   authorize('employer', 'admin'),
   logoUpload.single('logo'),
   uploadCompanyLogo
+);
+router.post(
+  '/me/verification-documents',
+  authorize('employer'),
+  verificationDocumentUpload.single('document'),
+  uploadVerificationDocument
+);
+router.get(
+  '/me/verification-documents/:documentId/file',
+  authorize('employer'),
+  objectIdParam('documentId'),
+  validate,
+  getMyVerificationDocumentFile
+);
+router.delete(
+  '/me/verification-documents/:documentId',
+  authorize('employer'),
+  objectIdParam('documentId'),
+  validate,
+  deleteMyVerificationDocument
 );
 router.put(
   '/me',

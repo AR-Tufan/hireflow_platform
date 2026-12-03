@@ -50,7 +50,7 @@ export const updateMe = asyncHandler(async (req, res) => {
     req.user._id,
     { $set: updates },
     { new: true, runValidators: true }
-  ).populate('company');
+  ).populate('company', '-verificationDocuments');
 
   return sendSuccess(res, publicUser(user), 'Profile updated successfully');
 });
@@ -228,7 +228,7 @@ export const getApplicationResumeFile = asyncHandler(async (req, res) => {
 });
 
 export const getUserById = asyncHandler(async (req, res) => {
-  const user = await User.findById(req.params.id).populate('company');
+  const user = await User.findById(req.params.id).populate('company', '-verificationDocuments');
   if (!user) throw notFound('User not found');
   return sendSuccess(res, publicUser(user), 'User details');
 });

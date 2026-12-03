@@ -4,11 +4,19 @@ import { EmptyState, ErrorState, LoadingState } from "../components/AsyncState";
 import { FormMessage } from "../components/AuthUi";
 import StatusBadge from "../components/StatusBadge";
 import { useAuth } from "../context/AuthContext";
-import { apiEndpoints, companyLogoUrl, getErrorMessage } from "../lib/api";
+import {
+  apiEndpoints,
+  companyLogoUrl,
+  getErrorMessage,
+  privateFileObjectUrl,
+  triggerBrowserDownload,
+} from "../lib/api";
 import { formatDate } from "../lib/format";
 
 const MAX_LOGO_SIZE = 2 * 1024 * 1024;
 const ALLOWED_LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
+const MAX_VERIFICATION_DOCUMENT_SIZE = 5 * 1024 * 1024;
+const ALLOWED_VERIFICATION_DOCUMENT_TYPES = ["application/pdf", "image/jpeg", "image/png"];
 
 const INDUSTRIES = [
   "Technology & Software",
@@ -164,9 +172,17 @@ function InfoItem({ label, value }) {
   );
 }
 
+function formatFileSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export default function EmployerCompanyPage() {
   const { user, refreshUser } = useAuth();
   const logoInputRef = useRef(null);
+  const verificationInputRef = useRef(null);
 
   const [company, setCompany] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -187,6 +203,14 @@ export default function EmployerCompanyPage() {
   const [logoRemoving, setLogoRemoving] = useState(false);
   const [logoError, setLogoError] = useState("");
   const [logoSuccess, setLogoSuccess] = useState("");
+
+  const [verificationFile, setVerificationFile] = useState(null);
+  const [verificationUploading, setVerificationUploading] = useState(false);
+  const [verificationDeletingId, setVerificationDeletingId] = useState("");
+  const [verificationActionId, setVerificationActionId] = useState("");
+  const [verificationPreview, setVerificationPreview] = useState(null);
+  const [verificationError, setVerificationError] = useState("");
+  const [verificationSuccess, setVerificationSuccess] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -373,8 +397,112 @@ export default function EmployerCompanyPage() {
     }
   }
 
+  function chooseVerificationDocument(file) {
+    setVerificationError("");
+    setVerificationSuccess("");
+    if (!file) return;
+
+    const allowed =
+      ALLOWED_VERIFICATION_DOCUMENT_TYPES.includes(file.type) ||
+      /\.(pdf|jpe?g|png)$/i.test(file.name || "");
+    if (!allowed) {
+      setVerificationFile(null);
+      setVerificationError("Please choose a PDF, JPG, JPEG, or PNG document.");
+      if (verificationInputRef.current) verificationInputRef.current.value = "";
+      return;
+    }
+    if (file.size > MAX_VERIFICATION_DOCUMENT_SIZE) {
+      setVerificationFile(null);
+      setVerificationError("Verification documents must be 5MB or smaller.");
+      if (verificationInputRef.current) verificationInputRef.current.value = "";
+      return;
+    }
+
+    setVerificationFile(file);
+  }
+
+  async function handleVerificationUpload() {
+    if (!verificationFile) {
+      setVerificationError("Please choose a document first.");
+      return;
+    }
+
+    setVerificationUploading(true);
+    setVerificationError("");
+    setVerificationSuccess("");
+    try {
+      const formData = new FormData();
+      formData.append("document", verificationFile);
+      const response = await apiEndpoints.uploadVerificationDocument(formData);
+      setCompany(response.data);
+      setVerificationFile(null);
+      if (verificationInputRef.current) verificationInputRef.current.value = "";
+      setVerificationSuccess(
+        response.message || "Verification document uploaded successfully."
+      );
+    } catch (error) {
+      setVerificationError(getErrorMessage(error));
+    } finally {
+      setVerificationUploading(false);
+    }
+  }
+
+  async function handleVerificationDelete(document) {
+    if (
+      !window.confirm(
+        `Remove ${document.originalName || "this verification document"}? You can upload another copy later.`
+      )
+    ) {
+      return;
+    }
+
+    setVerificationDeletingId(document.id);
+    setVerificationError("");
+    setVerificationSuccess("");
+    try {
+      const response = await apiEndpoints.deleteVerificationDocument(document.id);
+      setCompany(response.data);
+      setVerificationSuccess(response.message || "Verification document removed.");
+    } catch (error) {
+      setVerificationError(getErrorMessage(error));
+    } finally {
+      setVerificationDeletingId("");
+    }
+  }
+
+  async function openVerificationDocument(document, download) {
+    setVerificationActionId(document.id);
+    setVerificationError("");
+    try {
+      const path = apiEndpoints.myVerificationDocumentFile(document.id);
+      const url = await privateFileObjectUrl(`${path}${download ? "?download=true" : ""}`);
+      if (download) {
+        triggerBrowserDownload(url, document.originalName);
+        window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+      } else {
+        if (verificationPreview?.url) URL.revokeObjectURL(verificationPreview.url);
+        setVerificationPreview({ document, url });
+      }
+    } catch (error) {
+      setVerificationError(getErrorMessage(error));
+    } finally {
+      setVerificationActionId("");
+    }
+  }
+
+  function closeVerificationPreview() {
+    if (verificationPreview?.url) URL.revokeObjectURL(verificationPreview.url);
+    setVerificationPreview(null);
+  }
+
   const verificationStatus =
     user?.verificationStatus || (company?.isVerified ? "verified" : "pending");
+  const verificationDocuments = company?.verificationDocuments || [];
+  const rejectionReason =
+    user?.verificationRejectionReason ||
+    verificationDocuments.find((document) => document.status === "rejected" && document.rejectionReason)
+      ?.rejectionReason ||
+    "";
   const logoSource = logoPreview || companyLogoUrl(company?.logo);
   const websiteHref = safeExternalUrl(company?.website);
   const socialLinks = company
@@ -545,6 +673,143 @@ export default function EmployerCompanyPage() {
                       </div>
                     ) : (
                       <p className="mt-2 text-sm text-slate-400">No social links added yet.</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {company && !showForm && (
+                <div className={cardClass}>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h3 className="!mb-1">Verification Documents</h3>
+                      <p className="text-sm text-[#64748B]">
+                        Upload business registration, trade license, or other documents for admin
+                        review. Uploading a document does not verify your account automatically.
+                      </p>
+                    </div>
+                    <StatusBadge className="capitalize" status={verificationStatus} />
+                  </div>
+
+                  {verificationStatus === "rejected" && rejectionReason && (
+                    <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                      <strong>Rejection reason:</strong> {rejectionReason}
+                    </div>
+                  )}
+
+                  <FormMessage error={verificationError} success={verificationSuccess} />
+
+                  <div className="mt-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <input
+                        accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"
+                        className="hidden"
+                        onChange={(event) =>
+                          chooseVerificationDocument(event.target.files?.[0])
+                        }
+                        ref={verificationInputRef}
+                        type="file"
+                      />
+                      <button
+                        className={outlineButtonClass}
+                        disabled={verificationUploading}
+                        onClick={() => verificationInputRef.current?.click()}
+                        type="button"
+                      >
+                        Choose Document
+                      </button>
+                      <button
+                        className={primaryButtonClass}
+                        disabled={verificationUploading || !verificationFile}
+                        onClick={handleVerificationUpload}
+                        type="button"
+                      >
+                        {verificationUploading ? "Uploading..." : "Upload Document"}
+                      </button>
+                    </div>
+                    <p className="mt-2 text-xs text-[#64748B]">
+                      PDF, JPG, JPEG, or PNG · Max 5MB
+                      {verificationFile ? ` · Selected: ${verificationFile.name}` : ""}
+                    </p>
+                  </div>
+
+                  <div className="mt-5">
+                    {verificationDocuments.length === 0 ? (
+                      <EmptyState message="No verification documents uploaded yet." />
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full border-collapse text-left">
+                          <thead>
+                            <tr className="border-b-2 border-[#E2E8F0]">
+                              <th className="py-[10px]">Document</th>
+                              <th className="py-[10px]">Uploaded</th>
+                              <th className="py-[10px]">Status</th>
+                              <th className="py-[10px]">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {verificationDocuments.map((document) => {
+                              const isDeleting = verificationDeletingId === document.id;
+                              const isBusy = verificationActionId === document.id;
+                              return (
+                                <tr className="border-b border-[#E2E8F0]" key={document.id}>
+                                  <td className="py-[15px]">
+                                    <p className="font-medium text-slate-700">
+                                      {document.originalName || "Verification document"}
+                                    </p>
+                                    <span className="text-xs text-[#64748B]">
+                                      {formatFileSize(document.size)}
+                                    </span>
+                                  </td>
+                                  <td className="py-[15px] text-sm text-[#64748B]">
+                                    {formatDate(document.uploadedAt)}
+                                  </td>
+                                  <td className="py-[15px]">
+                                    <StatusBadge
+                                      className="capitalize"
+                                      status={document.status}
+                                    />
+                                    {document.status === "rejected" &&
+                                      document.rejectionReason && (
+                                        <p className="mt-1 max-w-xs text-xs text-red-600">
+                                          {document.rejectionReason}
+                                        </p>
+                                      )}
+                                  </td>
+                                  <td className="py-[15px]">
+                                    <div className="flex flex-wrap gap-2">
+                                      <button
+                                        className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-xs font-semibold text-[#4F46E5] transition hover:bg-[#EEF2FF] disabled:cursor-not-allowed disabled:opacity-50"
+                                        disabled={isBusy || isDeleting}
+                                        onClick={() => openVerificationDocument(document, false)}
+                                        type="button"
+                                      >
+                                        Preview
+                                      </button>
+                                      <button
+                                        className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-xs font-semibold text-[#4F46E5] transition hover:bg-[#EEF2FF] disabled:cursor-not-allowed disabled:opacity-50"
+                                        disabled={isBusy || isDeleting}
+                                        onClick={() => openVerificationDocument(document, true)}
+                                        type="button"
+                                      >
+                                        Download
+                                      </button>
+                                      <button
+                                        className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                        disabled={isDeleting || isBusy}
+                                        onClick={() => handleVerificationDelete(document)}
+                                        type="button"
+                                      >
+                                        {isDeleting ? "Removing..." : "Remove"}
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -800,6 +1065,51 @@ export default function EmployerCompanyPage() {
           )}
         </main>
       </div>
+
+      {verificationPreview && (
+        <div
+          aria-label="Verification document preview"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3"
+          role="dialog"
+        >
+          <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between gap-3 border-b border-[#E2E8F0] p-4">
+              <div className="min-w-0">
+                <h3 className="!mb-0 truncate">
+                  {verificationPreview.document.originalName || "Verification document"}
+                </h3>
+                <p className="text-xs text-[#64748B]">
+                  {formatFileSize(verificationPreview.document.size)} ·{" "}
+                  {verificationPreview.document.mimeType || "Unknown type"}
+                </p>
+              </div>
+              <button
+                className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50"
+                onClick={closeVerificationPreview}
+                type="button"
+              >
+                Close
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto bg-slate-100 p-3">
+              {String(verificationPreview.document.mimeType || "").startsWith("image/") ? (
+                <img
+                  alt={verificationPreview.document.originalName || "Verification document"}
+                  className="mx-auto max-h-[75vh] max-w-full object-contain"
+                  src={verificationPreview.url}
+                />
+              ) : (
+                <iframe
+                  className="h-[75vh] w-full rounded-lg bg-white"
+                  src={verificationPreview.url}
+                  title={verificationPreview.document.originalName || "Verification document"}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

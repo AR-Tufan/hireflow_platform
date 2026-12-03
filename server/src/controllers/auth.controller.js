@@ -118,7 +118,7 @@ export const login = asyncHandler(async (req, res) => {
   await user.save({ validateBeforeSave: false });
 
   const token = signToken(user);
-  const populated = await User.findById(user._id).populate('company');
+  const populated = await User.findById(user._id).populate('company', '-verificationDocuments');
   return sendSuccess(res, { token, user: publicUser(populated) }, 'Logged in successfully');
 });
 
@@ -128,7 +128,7 @@ export const logout = asyncHandler(async (req, res) => {
 });
 
 export const me = asyncHandler(async (req, res) => {
-  const user = await User.findById(req.user._id).populate('company');
+  const user = await User.findById(req.user._id).populate('company', '-verificationDocuments');
   return sendSuccess(res, publicUser(user), 'Current user');
 });
 

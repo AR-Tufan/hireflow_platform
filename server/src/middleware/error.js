@@ -38,7 +38,9 @@ export function errorHandler(err, req, res, next) {
         const message =
           err.field === 'logo'
             ? 'Your company logo must be 2MB or smaller'
-            : 'Your CV must be 5MB or smaller';
+            : err.field === 'document'
+              ? 'Verification documents must be 5MB or smaller'
+              : 'Your CV must be 5MB or smaller';
         error = new ApiError(400, message);
       } else {
         error = new ApiError(400, err.message);

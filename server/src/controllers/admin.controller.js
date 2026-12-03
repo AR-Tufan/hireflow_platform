@@ -97,6 +97,10 @@ export const listEmployers = asyncHandler(async (req, res) => {
   const { page, limit, skip } = getPagination(req.query);
   const filter = { role: 'employer' };
   if (req.query.verificationStatus) filter.verificationStatus = req.query.verificationStatus;
+  if (req.query.q) {
+    const pattern = new RegExp(String(req.query.q), 'i');
+    filter.$or = [{ name: pattern }, { companyName: pattern }];
+  }
 
   const [users, total] = await Promise.all([
     User.find(filter)

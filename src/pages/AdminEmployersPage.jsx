@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Sidebar from "../components/Sidebar";
 import { EmptyState, ErrorState, LoadingState } from "../components/AsyncState";
 import StatusBadge from "../components/StatusBadge";
@@ -6,6 +6,7 @@ import { useApiData } from "../hooks/useApiData";
 import { apiEndpoints, getErrorMessage } from "../lib/api";
 import { formatDate } from "../lib/format";
 
+const pageSize = 10;
 const filters = [
   ["pending", "Pending"],
   ["verified", "Verified"],
@@ -13,22 +14,62 @@ const filters = [
   ["all", "All"],
 ];
 
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 export default function AdminEmployersPage() {
   const [filter, setFilter] = useState("pending");
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
   const [busyId, setBusyId] = useState("");
   const [actionError, setActionError] = useState("");
   const [actionSuccess, setActionSuccess] = useState("");
 
-  const query =
-    filter === "all"
-      ? "?limit=100"
-      : `?verificationStatus=${encodeURIComponent(filter)}&limit=100`;
+  const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
+  if (filter !== "all") params.set("verificationStatus", filter);
+  if (search) params.set("q", escapeRegExp(search));
+  const query = `?${params.toString()}`;
+
   const { data, loading, error, setData } = useApiData(
     () => apiEndpoints.adminEmployers(query),
-    [filter]
+    [query]
   );
 
   const employers = data?.data || [];
+  const meta = data?.meta;
+
+  useEffect(() => {
+    if (!loading && !error && meta?.totalPages > 0 && page > meta.totalPages) {
+      setPage(meta.totalPages);
+    }
+  }, [loading, error, meta?.totalPages, page]);
+
+  function clearMessages() {
+    setActionError("");
+    setActionSuccess("");
+  }
+
+  function changeFilter(nextFilter) {
+    setFilter(nextFilter);
+    setPage(1);
+    clearMessages();
+  }
+
+  function handleSearch(event) {
+    event.preventDefault();
+    setSearch(searchInput.trim());
+    setPage(1);
+    clearMessages();
+  }
+
+  function clearSearch() {
+    setSearchInput("");
+    setSearch("");
+    setPage(1);
+    clearMessages();
+  }
 
   async function changeVerification(employer, decision) {
     const companyName = employer.company?.name || employer.companyName || "this employer";
@@ -40,8 +81,7 @@ export default function AdminEmployersPage() {
     }
 
     setBusyId(employer._id);
-    setActionError("");
-    setActionSuccess("");
+    clearMessages();
 
     try {
       const response = await apiEndpoints.adminVerifyEmployer(employer._id, decision);
@@ -50,11 +90,21 @@ export default function AdminEmployersPage() {
         item._id === employer._id ? { ...item, verificationStatus: nextStatus } : item
       );
       const shouldRemove = filter !== "all" && filter !== nextStatus;
+      const visible = shouldRemove
+        ? updated.filter((item) => item._id !== employer._id)
+        : updated;
+      const nextTotal =
+        typeof meta?.total === "number" ? Math.max(0, meta.total - (shouldRemove ? 1 : 0)) : meta?.total;
+      const nextMeta = meta
+        ? {
+            ...meta,
+            total: nextTotal,
+            totalPages: Math.max(1, Math.ceil(nextTotal / meta.limit)),
+            hasNextPage: meta.page * meta.limit < nextTotal,
+          }
+        : meta;
 
-      setData({
-        ...data,
-        data: shouldRemove ? updated.filter((item) => item._id !== employer._id) : updated,
-      });
+      setData({ ...data, data: visible, meta: nextMeta });
       setActionSuccess(response.message || `Employer ${nextStatus} successfully.`);
     } catch (err) {
       setActionError(getErrorMessage(err));
@@ -63,11 +113,13 @@ export default function AdminEmployersPage() {
     }
   }
 
-  function changeFilter(nextFilter) {
-    setFilter(nextFilter);
-    setActionError("");
-    setActionSuccess("");
-  }
+  const start = meta?.total ? (meta.page - 1) * meta.limit + 1 : 0;
+  const end = meta?.total ? Math.min(meta.page * meta.limit, meta.total) : 0;
+  const emptyMessage = search
+    ? "No employers match your search."
+    : filter === "all"
+      ? "No employers found."
+      : `No ${filter} employers found.`;
 
   return (
     <div className="container mx-auto max-w-[1280px] px-5">
@@ -78,20 +130,48 @@ export default function AdminEmployersPage() {
           <div className="dashboard-box rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
               <h2 className="!mb-0">Employer Verification</h2>
-              <label className="flex items-center gap-2 text-sm font-medium text-slate-600">
-                Status
-                <select
-                  className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-medium text-[#334155] outline-none focus:border-[#4F46E5] focus:ring-4 focus:ring-indigo-100"
-                  onChange={(event) => changeFilter(event.target.value)}
-                  value={filter}
-                >
-                  {filters.map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-2 text-sm font-medium text-slate-600">
+                  Status
+                  <select
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-medium text-[#334155] outline-none focus:border-[#4F46E5] focus:ring-4 focus:ring-indigo-100"
+                    onChange={(event) => changeFilter(event.target.value)}
+                    value={filter}
+                  >
+                    {filters.map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <form className="flex items-center gap-2" data-api-form onSubmit={handleSearch}>
+                  <input
+                    aria-label="Search employers by name or company"
+                    className="w-56 rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm outline-none focus:border-[#4F46E5] focus:ring-4 focus:ring-indigo-100"
+                    onChange={(event) => setSearchInput(event.target.value)}
+                    placeholder="Name or company"
+                    type="search"
+                    value={searchInput}
+                  />
+                  <button
+                    className="rounded-lg bg-[#4F46E5] px-3 py-2 text-sm font-semibold text-white transition hover:bg-[#4338CA] disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={loading}
+                    type="submit"
+                  >
+                    Search
+                  </button>
+                  {search && (
+                    <button
+                      className="rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
+                      onClick={clearSearch}
+                      type="button"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </form>
+              </div>
             </div>
 
             {actionError && (
@@ -107,77 +187,104 @@ export default function AdminEmployersPage() {
 
             {loading && <LoadingState label="Loading employers..." />}
             {!loading && error && <ErrorState message={error} />}
-            {!loading && !error && employers.length === 0 && (
-              <EmptyState
-                message={filter === "all" ? "No employers found." : `No ${filter} employers found.`}
-              />
-            )}
+            {!loading && !error && employers.length === 0 && <EmptyState message={emptyMessage} />}
             {!loading && !error && employers.length > 0 && (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left">
-                  <thead>
-                    <tr className="border-b-2 border-[#E2E8F0]">
-                      <th className="py-[10px]">Company Name</th>
-                      <th className="py-[10px]">Employer</th>
-                      <th className="py-[10px]">Industry</th>
-                      <th className="py-[10px]">Location</th>
-                      <th className="py-[10px]">Registered</th>
-                      <th className="py-[10px]">Status</th>
-                      <th className="py-[10px]">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {employers.map((employer) => {
-                      const isBusy = busyId === employer._id;
-                      return (
-                        <tr className="border-b border-[#E2E8F0]" key={employer._id}>
-                          <td className="py-[15px] font-medium">
-                            {employer.company?.name || employer.companyName || "—"}
-                          </td>
-                          <td className="py-[15px]">
-                            {employer.name || "—"}
-                            {employer.email && (
-                              <span className="block text-xs text-[#64748B]">{employer.email}</span>
-                            )}
-                          </td>
-                          <td className="py-[15px] text-sm text-[#334155]">
-                            {employer.company?.industry || "—"}
-                          </td>
-                          <td className="py-[15px] text-sm text-[#334155]">
-                            {employer.company?.location || "—"}
-                          </td>
-                          <td className="py-[15px] text-sm text-[#64748B]">
-                            {formatDate(employer.createdAt)}
-                          </td>
-                          <td className="py-[15px]">
-                            <StatusBadge className="capitalize" status={employer.verificationStatus} />
-                          </td>
-                          <td className="py-[15px]">
-                            <div className="flex flex-wrap gap-2">
-                              <button
-                                className="btn btn-primary inline-flex cursor-pointer items-center justify-center rounded-xl bg-[#4F46E5] px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#4338CA] disabled:cursor-not-allowed disabled:opacity-50"
-                                disabled={isBusy || employer.verificationStatus === "verified"}
-                                onClick={() => changeVerification(employer, "verify")}
-                                type="button"
-                              >
-                                Verify
-                              </button>
-                              <button
-                                className="btn btn-outline inline-flex cursor-pointer items-center justify-center rounded-xl border border-red-300 bg-transparent px-3 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
-                                disabled={isBusy || employer.verificationStatus === "rejected"}
-                                onClick={() => changeVerification(employer, "reject")}
-                                type="button"
-                              >
-                                Reject
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      <tr className="border-b-2 border-[#E2E8F0]">
+                        <th className="py-[10px]">Company Name</th>
+                        <th className="py-[10px]">Employer</th>
+                        <th className="py-[10px]">Industry</th>
+                        <th className="py-[10px]">Location</th>
+                        <th className="py-[10px]">Registered</th>
+                        <th className="py-[10px]">Status</th>
+                        <th className="py-[10px]">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {employers.map((employer) => {
+                        const isBusy = busyId === employer._id;
+                        return (
+                          <tr className="border-b border-[#E2E8F0]" key={employer._id}>
+                            <td className="py-[15px] font-medium">
+                              {employer.company?.name || employer.companyName || "—"}
+                            </td>
+                            <td className="py-[15px]">
+                              {employer.name || "—"}
+                              {employer.email && (
+                                <span className="block text-xs text-[#64748B]">{employer.email}</span>
+                              )}
+                            </td>
+                            <td className="py-[15px] text-sm text-[#334155]">
+                              {employer.company?.industry || "—"}
+                            </td>
+                            <td className="py-[15px] text-sm text-[#334155]">
+                              {employer.company?.location || "—"}
+                            </td>
+                            <td className="py-[15px] text-sm text-[#64748B]">
+                              {formatDate(employer.createdAt)}
+                            </td>
+                            <td className="py-[15px]">
+                              <StatusBadge className="capitalize" status={employer.verificationStatus} />
+                            </td>
+                            <td className="py-[15px]">
+                              <div className="flex flex-wrap gap-2">
+                                <button
+                                  className="btn btn-primary inline-flex cursor-pointer items-center justify-center rounded-xl bg-[#4F46E5] px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#4338CA] disabled:cursor-not-allowed disabled:opacity-50"
+                                  disabled={isBusy || employer.verificationStatus === "verified"}
+                                  onClick={() => changeVerification(employer, "verify")}
+                                  type="button"
+                                >
+                                  Verify
+                                </button>
+                                <button
+                                  className="btn btn-outline inline-flex cursor-pointer items-center justify-center rounded-xl border border-red-300 bg-transparent px-3 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                  disabled={isBusy || employer.verificationStatus === "rejected"}
+                                  onClick={() => changeVerification(employer, "reject")}
+                                  type="button"
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {meta && (
+                  <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] pt-4">
+                    <p className="text-sm text-slate-500">
+                      Showing {start}–{end} of {meta.total}
+                    </p>
+                    <div className="flex items-center gap-3">
+                      <button
+                        className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        disabled={!meta.hasPrevPage || loading}
+                        onClick={() => setPage((current) => Math.max(1, current - 1))}
+                        type="button"
+                      >
+                        Previous
+                      </button>
+                      <span className="text-sm text-slate-500">
+                        Page {meta.page ?? page} of {meta.totalPages || 1}
+                      </span>
+                      <button
+                        className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        disabled={!meta.hasNextPage || loading}
+                        onClick={() => setPage((current) => current + 1)}
+                        type="button"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </main>

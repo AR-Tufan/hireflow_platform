@@ -215,4 +215,33 @@ describe('HireFlow API smoke tests', () => {
 
     await request(app).get('/api/users/me').expect(401);
   });
+
+  it('admin employer list supports name search and pagination', async () => {
+    const page = await request(app)
+      .get('/api/admin/employers?page=1&limit=1')
+      .set('Authorization', auth(adminToken))
+      .expect(200);
+    assert.equal(page.body.data.length, 1);
+    assert.equal(page.body.meta.total, 1);
+    assert.equal(page.body.meta.totalPages, 1);
+    assert.equal(page.body.meta.limit, 1);
+
+    const byName = await request(app)
+      .get('/api/admin/employers?q=Tech&limit=10')
+      .set('Authorization', auth(adminToken))
+      .expect(200);
+    assert.equal(byName.body.data.length, 1);
+    assert.equal(byName.body.data[0].companyName, 'Tech BD');
+
+    const noMatch = await request(app)
+      .get('/api/admin/employers?q=NoSuchCompany&limit=10')
+      .set('Authorization', auth(adminToken))
+      .expect(200);
+    assert.equal(noMatch.body.data.length, 0);
+
+    await request(app)
+      .get('/api/admin/employers')
+      .set('Authorization', auth(seekerToken))
+      .expect(403);
+  });
 });

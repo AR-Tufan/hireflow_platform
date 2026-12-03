@@ -144,4 +144,15 @@ export const apiEndpoints = {
   markNotificationRead: (id) => api(`/notifications/${id}/read`, { method: 'PATCH' }),
   markAllNotificationsRead: () => api('/notifications/read-all', { method: 'PATCH' }),
   meta: () => api('/meta'),
+  adminStats: () => api('/admin/stats'),
+  adminRegistrations: (limit = 5) => api(`/admin/registrations?limit=${encodeURIComponent(limit)}`),
+  adminUsers: (query = '') => api(`/admin/users${query}`),
+  adminSetUserStatus: (id, isActive) =>
+    api(`/admin/users/${id}/status`, { method: 'PATCH', body: { isActive } }),
+  adminEmployers: (query = '') => api(`/admin/employers${query}`),
+  adminVerifyEmployer: (id, status) =>
+    api(`/admin/employers/${id}/verify`, { method: 'PATCH', body: { status } }),
+  adminJobs: (query = '') => api(`/admin/jobs${query}`),
+  adminRemoveJob: (id) => api(`/admin/jobs/${id}`, { method: 'DELETE' }),
+  adminReports: () => api('/admin/reports'),
 };

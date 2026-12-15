@@ -1,11 +1,15 @@
 import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { getSession } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 
 export default function RequireAuth({ roles }) {
   const { user, loading, isAuthenticated } = useAuth();
   const location = useLocation();
+  const hasStoredToken = Boolean(getSession().token);
 
-  if (loading) {
+  // During session bootstrap (or the brief moment after login before context
+  // settles), avoid redirecting away and causing a false 403/login bounce.
+  if (loading || (hasStoredToken && !user)) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
         <div className="flex items-center gap-3 rounded-2xl border border-[#E2E8F0] bg-white px-6 py-4 text-sm font-medium text-slate-600 shadow-sm">

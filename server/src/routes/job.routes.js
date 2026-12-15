@@ -11,15 +11,15 @@ import {
   getJobApplicants,
   getJobRanking,
 } from '../controllers/job.controller.js';
-import { protect, authorize } from '../middleware/auth.js';
+import { protect, authorize, optionalProtect } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { objectIdParam, parseSkills } from '../validators/common.js';
 import { JOB_CATEGORIES, JOB_TYPES, JOB_STATUSES } from '../models/Job.js';
 
 const router = Router();
 
-router.get('/', listJobs);
-router.get('/:id', getJob);
+router.get('/', optionalProtect, listJobs);
+router.get('/:id', optionalProtect, getJob);
 
 router.use(protect);
 

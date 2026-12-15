@@ -37,6 +37,15 @@ export default function EmployerApplicantDetailPage() {
   const [action, setAction] = useState("");
   const [actionError, setActionError] = useState("");
   const [actionSuccess, setActionSuccess] = useState("");
+  const [interviewForm, setInterviewForm] = useState({
+    dateTime: "",
+    platform: "Google Meet",
+    meetingLink: "",
+    notes: "",
+  });
+  const [scheduling, setScheduling] = useState(false);
+  const [interviewError, setInterviewError] = useState("");
+  const [interviewSuccess, setInterviewSuccess] = useState("");
 
   const application = data?.data;
   const applicant = application?.applicant || {};
@@ -65,6 +74,35 @@ export default function EmployerApplicantDetailPage() {
       setActionError(getErrorMessage(err));
     } finally {
       setAction("");
+    }
+  }
+
+  async function handleScheduleInterview(event) {
+    event.preventDefault();
+    if (!id) return;
+    if (!interviewForm.dateTime) {
+      setInterviewError("Please choose an interview date and time.");
+      return;
+    }
+    setScheduling(true);
+    setInterviewError("");
+    setInterviewSuccess("");
+    try {
+      const response = await apiEndpoints.scheduleInterview({
+        application: id,
+        dateTime: new Date(interviewForm.dateTime).toISOString(),
+        platform: interviewForm.platform,
+        meetingLink: interviewForm.meetingLink.trim(),
+        notes: interviewForm.notes.trim(),
+      });
+      // reflect status change locally
+      setData({ ...data, data: { ...application, status: "Interview" } });
+      setInterviewSuccess(response.message || "Interview scheduled.");
+      setInterviewForm((current) => ({ ...current, meetingLink: "", notes: "" }));
+    } catch (err) {
+      setInterviewError(getErrorMessage(err));
+    } finally {
+      setScheduling(false);
     }
   }
 
@@ -168,6 +206,72 @@ export default function EmployerApplicantDetailPage() {
                     </div>
                   </div>
                 </div>
+              </div>
+
+              <div className="dashboard-box rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">
+                <h3>Schedule Interview</h3>
+                <p className="mt-1 text-sm text-slate-500">
+                  Pick this candidate for an interview. Scheduling will notify the candidate and mark the application as Interview.
+                </p>
+                <form className="mt-4 grid gap-4 md:grid-cols-2" onSubmit={handleScheduleInterview}>
+                  <label className="block text-sm font-medium text-slate-700">
+                    Date &amp; time
+                    <input
+                      className="mt-2 w-full rounded-lg border border-[#E2E8F0] p-3 text-sm outline-none focus:border-[#4F46E5] focus:ring-4 focus:ring-indigo-100"
+                      type="datetime-local"
+                      value={interviewForm.dateTime}
+                      onChange={(e) => setInterviewForm((c) => ({ ...c, dateTime: e.target.value }))}
+                      required
+                    />
+                  </label>
+                  <label className="block text-sm font-medium text-slate-700">
+                    Platform
+                    <select
+                      className="mt-2 w-full rounded-lg border border-[#E2E8F0] p-3 text-sm outline-none focus:border-[#4F46E5] focus:ring-4 focus:ring-indigo-100"
+                      value={interviewForm.platform}
+                      onChange={(e) => setInterviewForm((c) => ({ ...c, platform: e.target.value }))}
+                    >
+                      <option>Google Meet</option>
+                      <option>Zoom</option>
+                      <option>Microsoft Teams</option>
+                      <option>Phone</option>
+                      <option>Onsite</option>
+                    </select>
+                  </label>
+                  <label className="block text-sm font-medium text-slate-700 md:col-span-2">
+                    Meeting link / location (optional)
+                    <input
+                      className="mt-2 w-full rounded-lg border border-[#E2E8F0] p-3 text-sm outline-none focus:border-[#4F46E5] focus:ring-4 focus:ring-indigo-100"
+                      type="text"
+                      placeholder="https://meet.google.com/... or office address"
+                      value={interviewForm.meetingLink}
+                      onChange={(e) => setInterviewForm((c) => ({ ...c, meetingLink: e.target.value }))}
+                    />
+                  </label>
+                  <label className="block text-sm font-medium text-slate-700 md:col-span-2">
+                    Notes (optional)
+                    <textarea
+                      className="mt-2 w-full rounded-lg border border-[#E2E8F0] p-3 text-sm outline-none focus:border-[#4F46E5] focus:ring-4 focus:ring-indigo-100"
+                      rows={3}
+                      placeholder="Anything the candidate should know..."
+                      value={interviewForm.notes}
+                      onChange={(e) => setInterviewForm((c) => ({ ...c, notes: e.target.value }))}
+                    />
+                  </label>
+                  <div className="md:col-span-2 flex flex-wrap items-center gap-3">
+                    <button
+                      className="btn btn-primary inline-flex cursor-pointer items-center justify-center rounded-xl bg-[#4F46E5] px-5 py-3 text-center font-semibold text-white shadow-sm transition duration-300 hover:-translate-y-0.5 hover:bg-[#4338CA] hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60"
+                      disabled={scheduling}
+                      type="submit"
+                    >
+                      {scheduling ? "Scheduling..." : "Schedule Interview"}
+                    </button>
+                    <span className="text-xs text-slate-500">Current status: {application.status || "—"}</span>
+                  </div>
+                  <div className="md:col-span-2">
+                    <FormMessage error={interviewError} success={interviewSuccess} />
+                  </div>
+                </form>
               </div>
 
               <div className="dashboard-box rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">

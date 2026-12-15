@@ -1,5 +1,6 @@
 import Interview from '../models/Interview.js';
 import Application from '../models/Application.js';
+import Job from '../models/Job.js';
 import Notification from '../models/Notification.js';
 import { forbidden, notFound } from '../utils/apiError.js';
 import { sendSuccess } from '../utils/response.js';
@@ -87,12 +88,24 @@ export const scheduleInterview = asyncHandler(async (req, res) => {
   }
   await application.save();
 
+  const job = await Job.findById(interview.job).select('title companyName');
+  const jobTitle = job?.title ? `"${job.title}"` : 'a position';
+  const company = job?.companyName ? ` at ${job.companyName}` : '';
+  const when = new Date(interview.dateTime).toLocaleString();
+  const where = interview.meetingLink
+    ? ` ${interview.platform || 'Meeting'} link: ${interview.meetingLink}.`
+    : interview.location
+      ? ` Location: ${interview.location}.`
+      : interview.platform
+        ? ` Platform: ${interview.platform}.`
+        : '';
+
   await Notification.create({
     user: application.applicant,
     type: 'Interview Invitation',
     title: 'Interview Invitation',
-    message: `You have been invited for an interview on ${new Date(interview.dateTime).toLocaleString()}.`,
-    link: '/seeker-dashboard',
+    message: `You have been invited for an interview for ${jobTitle}${company} on ${when}.${where}${interview.notes ? ` Notes: ${interview.notes}` : ''}`,
+    link: `/seeker-application-detail?id=${application._id}`,
   });
 
   return sendSuccess(res, interview, 'Interview scheduled successfully', 201);

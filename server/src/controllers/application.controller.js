@@ -111,7 +111,7 @@ export const getApplication = asyncHandler(async (req, res) => {
 });
 
 async function setApplicationStatus(req) {
-  const application = await Application.findById(req.params.id);
+  const application = await Application.findById(req.params.id).populate('job', 'title companyName');
   if (!application) throw notFound('Application not found');
   if (String(application.employer) !== String(req.user._id) && req.user.role !== 'admin') {
     throw forbidden('Not allowed to update this application');
@@ -127,11 +127,21 @@ async function setApplicationStatus(req) {
   }
   await application.save();
 
+  const jobTitle = application.job?.title ? `"${application.job.title}"` : 'your application';
+  const company = application.job?.companyName ? ` at ${application.job.companyName}` : '';
+  const statusMessages = {
+    Shortlisted: `Good news! You were shortlisted for ${jobTitle}${company}. The employer may contact you to schedule an interview.`,
+    Rejected: `Your application for ${jobTitle}${company} was not selected this time.`,
+    'Under Review': `Your application for ${jobTitle}${company} is now under review.`,
+    Interview: `An interview was scheduled for ${jobTitle}${company}. Check the application details for time and location.`,
+    Hired: `Congratulations! You were selected for ${jobTitle}${company}.`,
+  };
+
   await createNotification(
     application.applicant,
     'Application Update',
-    'Application Update',
-    `Your application status was updated to ${status}.`,
+    status === 'Shortlisted' ? 'You were shortlisted' : status === 'Rejected' ? 'Application update' : 'Application Update',
+    statusMessages[status] || `Your application for ${jobTitle}${company} was updated to ${status}.`,
     `/seeker-application-detail?id=${application._id}`
   );
 

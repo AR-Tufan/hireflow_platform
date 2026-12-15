@@ -32,6 +32,7 @@ export default function SeekerApplicationsPage() {
                     <th className="py-[10px]">Company</th>
                     <th className="py-[10px]">Applied Date</th>
                     <th className="py-[10px]">Status</th>
+                    <th className="py-[10px]">Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -48,6 +49,14 @@ export default function SeekerApplicationsPage() {
                       <td className="py-[15px]">{companyNameOf(application.job)}</td>
                       <td className="py-[15px] text-sm text-slate-500">{formatDate(application.createdAt)}</td>
                       <td className="py-[15px]"><StatusBadge status={application.status} /></td>
+                      <td className="py-[15px]">
+                        <Link
+                          className="inline-flex cursor-pointer items-center justify-center rounded-xl border border-[#4F46E5] bg-transparent px-3 py-1.5 text-xs font-semibold text-[#4F46E5] no-underline transition hover:bg-[#4F46E5] hover:text-white"
+                          to={`/seeker-application-detail?id=${application._id}`}
+                        >
+                          View details
+                        </Link>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

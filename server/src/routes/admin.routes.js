@@ -11,6 +11,7 @@ import {
   getEmployerDocumentFile,
   listAdminJobs,
   removeJob,
+  reviewJob,
   getReports,
 } from '../controllers/admin.controller.js';
 import { protect, authorize } from '../middleware/auth.js';
@@ -43,6 +44,19 @@ router.get(
   getEmployerDocumentFile
 );
 router.get('/jobs', listAdminJobs);
+router.patch(
+  '/jobs/:id/verify',
+  objectIdParam(),
+  [
+    body('status')
+      .optional()
+      .isIn(['approve', 'approved', 'verify', 'verified', 'reject', 'rejected'])
+      .withMessage('Invalid review decision'),
+    body('reason').optional().trim().isLength({ max: 500 }).withMessage('Reason is too long'),
+  ],
+  validate,
+  reviewJob
+);
 router.delete('/jobs/:id', objectIdParam(), validate, removeJob);
 router.get('/reports', getReports);
 

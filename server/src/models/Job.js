@@ -13,7 +13,7 @@ export const JOB_CATEGORIES = [
 
 export const JOB_TYPES = ['Full Time', 'Part Time', 'Remote', 'Contract', 'Internship'];
 
-export const JOB_STATUSES = ['Active', 'Closed', 'Draft', 'Flagged'];
+export const JOB_STATUSES = ['Active', 'Closed', 'Draft', 'Flagged', 'Pending Review'];
 
 const jobSchema = new Schema(
   {

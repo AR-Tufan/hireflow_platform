@@ -35,7 +35,19 @@ router.post(
   validate,
   createJob
 );
-router.put('/:id', objectIdParam(), validate, updateJob);
+router.put(
+  '/:id',
+  [
+    objectIdParam(),
+    body('title').trim().notEmpty().withMessage('Job title is required'),
+    body('category').optional().isIn(JOB_CATEGORIES).withMessage('Invalid category'),
+    body('jobType').optional().isIn(JOB_TYPES).withMessage('Invalid job type'),
+    body('status').optional().isIn(JOB_STATUSES).withMessage('Invalid job status'),
+    parseSkills,
+  ],
+  validate,
+  updateJob
+);
 router.delete('/:id', objectIdParam(), validate, deleteJob);
 router.patch('/:id/status', objectIdParam(), [body('status').isIn(JOB_STATUSES)], validate, setJobStatus);
 router.patch('/:id/flag', authorize('admin'), objectIdParam(), validate, flagJob);

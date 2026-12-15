@@ -60,6 +60,10 @@ export default function AdminDashboardPage() {
                 <h4>Active Jobs</h4>
                 <h2>{formatCount(stats.activeJobs)}</h2>
               </div>
+              <div className={`${statCardClass} !border-l-[#f59e0b]`}>
+                <h4>Pending Job Reviews</h4>
+                <h2>{formatCount(stats.pendingJobs)}</h2>
+              </div>
               <div className={`${statCardClass} !border-l-[#0EA5E9]`}>
                 <h4>Total Applications</h4>
                 <h2>{formatCount(stats.totalApplications)}</h2>

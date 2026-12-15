@@ -23,7 +23,7 @@ export function companyNameOf(job) {
 export function statusTone(status = "") {
   const value = status.toLowerCase();
   if (["active", "shortlisted", "hired", "verified", "completed"].includes(value)) return "success";
-  if (["pending", "under review", "upcoming", "draft"].includes(value)) return "warning";
+  if (["pending", "pending review", "under review", "upcoming", "draft"].includes(value)) return "warning";
   if (["rejected", "closed", "cancelled", "flagged"].includes(value)) return "danger";
   return "neutral";
 }

@@ -4,7 +4,7 @@ import Job from '../models/Job.js';
 import Application from '../models/Application.js';
 import Interview from '../models/Interview.js';
 import Notification from '../models/Notification.js';
-import { notFound } from '../utils/apiError.js';
+import { badRequest, notFound } from '../utils/apiError.js';
 import { sendSuccess } from '../utils/response.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { getPagination, buildMeta, parseBoolean } from '../utils/query.js';
@@ -24,6 +24,7 @@ export const getAdminStats = asyncHandler(async (req, res) => {
     pendingEmployers,
     totalApplications,
     flaggedJobs,
+    pendingJobs,
   ] = await Promise.all([
     User.countDocuments(),
     User.countDocuments({ role: 'seeker' }),
@@ -33,6 +34,7 @@ export const getAdminStats = asyncHandler(async (req, res) => {
     User.countDocuments({ role: 'employer', verificationStatus: 'pending' }),
     Application.countDocuments(),
     Job.countDocuments({ status: 'Flagged' }),
+    Job.countDocuments({ status: 'Pending Review' }),
   ]);
 
   return sendSuccess(
@@ -46,6 +48,7 @@ export const getAdminStats = asyncHandler(async (req, res) => {
       pendingEmployers,
       totalApplications,
       flaggedJobs,
+      pendingJobs,
     },
     'Platform statistics'
   );
@@ -239,6 +242,32 @@ export const removeJob = asyncHandler(async (req, res) => {
   await Application.deleteMany({ job: job._id });
   await job.deleteOne();
   return sendSuccess(res, null, 'Job removed successfully');
+});
+
+export const reviewJob = asyncHandler(async (req, res) => {
+  const decision = String(req.body.status || req.body.decision || '').toLowerCase();
+  const approved = ['approve', 'approved', 'verify', 'verified'].includes(decision);
+  const rejected = ['reject', 'rejected'].includes(decision);
+  if (!approved && !rejected) throw badRequest('Invalid job review decision');
+
+  const job = await Job.findById(req.params.id);
+  if (!job) throw notFound('Job not found');
+
+  job.status = approved ? 'Active' : 'Draft';
+  await job.save({ validateBeforeSave: false });
+
+  const reason = String(req.body.reason || '').trim();
+  await Notification.create({
+    user: job.postedBy,
+    type: 'System',
+    title: approved ? 'Job Verified' : 'Job Verification Rejected',
+    message: approved
+      ? `Your job "${job.title}" was verified and is now visible to job seekers.`
+      : `Your job "${job.title}" was not approved.${reason ? ` Reason: ${reason}` : ' Please update it and resubmit for verification.'}`,
+    link: '/employer-jobs',
+  });
+
+  return sendSuccess(res, job, `Job ${approved ? 'approved' : 'rejected'} successfully`);
 });
 
 export const getReports = asyncHandler(async (req, res) => {

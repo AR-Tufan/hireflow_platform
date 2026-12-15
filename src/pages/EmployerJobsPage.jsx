@@ -51,14 +51,27 @@ export default function EmployerJobsPage() {
                       <td className="py-[15px] font-medium">{job.title}</td>
                       <td className="py-[15px] text-sm text-slate-500">{formatDate(job.createdAt)}</td>
                       <td className="py-[15px]">{job.applicantsCount ?? 0}</td>
-                      <td className="py-[15px]"><StatusBadge status={job.status} /></td>
                       <td className="py-[15px]">
-                        <Link
-                          className="btn btn-outline inline-flex cursor-pointer items-center justify-center rounded-xl border border-[#4F46E5] bg-transparent px-3 py-1.5 text-xs font-semibold text-[#4F46E5] no-underline transition hover:bg-[#4F46E5] hover:text-white"
-                          to={`/employer-applicants?job=${job._id}`}
-                        >
-                          View Applicants
-                        </Link>
+                        <StatusBadge status={job.status} />
+                        {job.status === "Pending Review" && (
+                          <div className="mt-1 text-xs text-amber-600">Awaiting admin verification</div>
+                        )}
+                      </td>
+                      <td className="py-[15px]">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            className="btn btn-outline inline-flex cursor-pointer items-center justify-center rounded-xl border border-[#4F46E5] bg-transparent px-3 py-1.5 text-xs font-semibold text-[#4F46E5] no-underline transition hover:bg-[#4F46E5] hover:text-white"
+                            to={`/employer-create-job?id=${job._id}`}
+                          >
+                            Edit
+                          </Link>
+                          <Link
+                            className="btn btn-outline inline-flex cursor-pointer items-center justify-center rounded-xl border border-[#4F46E5] bg-transparent px-3 py-1.5 text-xs font-semibold text-[#4F46E5] no-underline transition hover:bg-[#4F46E5] hover:text-white"
+                            to={`/employer-applicants?job=${job._id}`}
+                          >
+                            View Applicants
+                          </Link>
+                        </div>
                       </td>
                     </tr>
                   ))}

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import { ErrorState, LoadingState } from "../components/AsyncState";
 import { FormMessage, submitButtonClass } from "../components/AuthUi";
@@ -8,6 +8,17 @@ import { apiEndpoints, getErrorMessage } from "../lib/api";
 
 const fieldClass =
   "[&_label]:mb-2 [&_label]:block [&_label]:text-sm [&_label]:font-medium [&_input]:w-full [&_input]:rounded-lg [&_input]:border [&_input]:border-[#E2E8F0] [&_input]:p-3 [&_input]:outline-none [&_select]:w-full [&_select]:rounded-lg [&_select]:border [&_select]:border-[#E2E8F0] [&_select]:p-3 [&_select]:outline-none [&_textarea]:w-full [&_textarea]:rounded-lg [&_textarea]:border [&_textarea]:border-[#E2E8F0] [&_textarea]:p-3 [&_input:focus]:border-[#4F46E5] [&_input:focus]:ring-4 [&_input:focus]:ring-indigo-100 [&_select:focus]:border-[#4F46E5] [&_textarea:focus]:border-[#4F46E5]";
+
+const emptyForm = {
+  title: "",
+  category: "IT & Software",
+  jobType: "Full Time",
+  location: "Dhaka, Bangladesh",
+  salary: "",
+  skills: "",
+  description: "",
+  applicationDeadline: "",
+};
 
 function Field({ label, name, children }) {
   return (
@@ -20,22 +31,40 @@ function Field({ label, name, children }) {
 
 export default function EmployerCreateJobPage() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const editId = params.get("id") || "";
+  const isEditing = Boolean(editId);
+
   const metaState = useApiData(() => apiEndpoints.meta(), []);
-  const [form, setForm] = useState({
-    title: "",
-    category: "IT & Software",
-    jobType: "Full Time",
-    location: "Dhaka, Bangladesh",
-    salary: "",
-    skills: "",
-    description: "",
-    applicationDeadline: "",
-  });
+  const jobState = useApiData(
+    () => (isEditing ? apiEndpoints.job(editId) : Promise.resolve(null)),
+    [editId]
+  );
+
+  const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
   const categories = metaState.data?.data?.categories || ["IT & Software", "Engineering", "Marketing", "Finance", "Design", "Other"];
   const jobTypes = metaState.data?.data?.jobTypes || ["Full Time", "Part Time", "Remote", "Contract", "Internship"];
+
+  useEffect(() => {
+    const job = jobState.data?.data;
+    if (!isEditing || !job) {
+      if (!isEditing) setForm(emptyForm);
+      return;
+    }
+    setForm({
+      title: job.title || "",
+      category: job.category || "IT & Software",
+      jobType: job.jobType || "Full Time",
+      location: job.location || "",
+      salary: job.salary || "",
+      skills: (job.skills || []).join(", "),
+      description: job.description || "",
+      applicationDeadline: job.applicationDeadline ? String(job.applicationDeadline).slice(0, 10) : "",
+    });
+  }, [isEditing, jobState.data]);
 
   function update(event) {
     setForm((current) => ({ ...current, [event.target.name]: event.target.value }));
@@ -46,10 +75,23 @@ export default function EmployerCreateJobPage() {
     setError("");
     setLoading(true);
     try {
-      const payload = { ...form, skills: form.skills.split(",").map((item) => item.trim()).filter(Boolean) };
+      const payload = {
+        ...form,
+        skills: form.skills.split(",").map((item) => item.trim()).filter(Boolean),
+      };
       if (!payload.applicationDeadline) delete payload.applicationDeadline;
-      await apiEndpoints.createJob(payload);
-      navigate("/employer-jobs", { state: { notice: "Job published successfully." } });
+
+      if (isEditing) {
+        await apiEndpoints.updateJob(editId, payload);
+        navigate("/employer-jobs", {
+          state: {
+            notice: "Job updated and sent for admin verification. It is hidden from job seekers until approved.",
+          },
+        });
+      } else {
+        await apiEndpoints.createJob(payload);
+        navigate("/employer-jobs", { state: { notice: "Job published successfully." } });
+      }
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -57,14 +99,48 @@ export default function EmployerCreateJobPage() {
     }
   }
 
+  if (isEditing && jobState.loading) {
+    return (
+      <div className="container mx-auto max-w-[1280px] px-5">
+        <div className="dashboard-layout mt-[30px] grid min-h-[70vh] grid-cols-1 gap-6 md:grid-cols-[250px_minmax(0,1fr)]">
+          <Sidebar role="employer" active="/employer-jobs" />
+          <main className="dashboard-content">
+            <LoadingState label="Loading job details..." />
+          </main>
+        </div>
+      </div>
+    );
+  }
+
+  if (isEditing && (jobState.error || !jobState.data?.data)) {
+    return (
+      <div className="container mx-auto max-w-[1280px] px-5">
+        <div className="dashboard-layout mt-[30px] grid min-h-[70vh] grid-cols-1 gap-6 md:grid-cols-[250px_minmax(0,1fr)]">
+          <Sidebar role="employer" active="/employer-jobs" />
+          <main className="dashboard-content">
+            <ErrorState message={jobState.error || "Job not found."} />
+            <Link className="text-sm font-semibold text-[#4F46E5] no-underline" to="/employer-jobs">
+              ← Back to My Jobs
+            </Link>
+          </main>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="container mx-auto max-w-[1280px] px-5">
       <div className="dashboard-layout mt-[30px] grid min-h-[70vh] grid-cols-1 gap-6 md:grid-cols-[250px_minmax(0,1fr)]">
-        <Sidebar role="employer" active="/employer-create-job" />
+        <Sidebar role="employer" active={isEditing ? "/employer-jobs" : "/employer-create-job"} />
 
         <main className="dashboard-content flex flex-col gap-6">
           <div className="dashboard-box rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">
-            <h2 className="mb-5">Create a New Job Post</h2>
+            <h2 className="mb-2">{isEditing ? "Edit Job Post" : "Create a New Job Post"}</h2>
+            {isEditing && (
+              <p className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                Saving changes sends this job for admin verification. It will be hidden from job listings until an admin approves it.
+              </p>
+            )}
             {metaState.loading && <LoadingState label="Loading options..." />}
             {metaState.error && <ErrorState message={metaState.error} />}
 
@@ -105,7 +181,7 @@ export default function EmployerCreateJobPage() {
 
               <div className="flex flex-wrap gap-3">
                 <button className={submitButtonClass} disabled={loading} type="submit">
-                  {loading ? "Publishing..." : "Publish Job"}
+                  {loading ? (isEditing ? "Saving..." : "Publishing...") : isEditing ? "Save Changes" : "Publish Job"}
                 </button>
                 <Link className="btn btn-outline inline-flex cursor-pointer items-center justify-center rounded-xl border border-[#4F46E5] px-5 py-3 text-center font-semibold text-[#4F46E5] no-underline transition hover:bg-[#4F46E5] hover:text-white" to="/employer-jobs">
                   Cancel

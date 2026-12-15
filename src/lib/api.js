@@ -161,6 +161,7 @@ export const apiEndpoints = {
   myApplications: () => api('/applications/me'),
   myJobs: () => api('/jobs?mine=true&limit=50'),
   createJob: (data) => api('/jobs', { method: 'POST', body: data }),
+  updateJob: (id, data) => api(`/jobs/${id}`, { method: 'PUT', body: data }),
   jobApplicants: (jobId, query = '') => api(`/jobs/${jobId}/applicants${query}`),
   seekerStats: () => api('/users/me/stats'),
   employerStats: () => api('/users/me/employer-stats'),
@@ -200,6 +201,11 @@ export const apiEndpoints = {
   adminEmployerDocumentFile: (id, documentId) =>
     `/admin/employers/${id}/documents/${documentId}/file`,
   adminJobs: (query = '') => api(`/admin/jobs${query}`),
+  adminReviewJob: (id, status, reason = '') =>
+    api(`/admin/jobs/${id}/verify`, {
+      method: 'PATCH',
+      body: { status, ...(reason ? { reason } : {}) },
+    }),
   adminRemoveJob: (id) => api(`/admin/jobs/${id}`, { method: 'DELETE' }),
   adminReports: () => api('/admin/reports'),
 };

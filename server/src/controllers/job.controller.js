@@ -2,6 +2,7 @@ import Job from '../models/Job.js';
 import Company from '../models/Company.js';
 import Application from '../models/Application.js';
 import User from '../models/User.js';
+import Notification from '../models/Notification.js';
 import { badRequest, forbidden, notFound } from '../utils/apiError.js';
 import { sendSuccess } from '../utils/response.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
@@ -17,8 +18,13 @@ function buildJobFilter(query) {
   if (query.category) filter.category = query.category;
   if (query.jobType || query.type) filter.jobType = query.jobType || query.type;
   if (query.location) filter.location = new RegExp(String(query.location), 'i');
-  if (query.status) filter.status = query.status;
-  else if (query.mine !== 'true') filter.status = { $ne: 'Draft' };
+  // Public browsing (including featured/home listings) only shows approved jobs.
+  // Owners can still see all of their own jobs via ?mine=true.
+  if (query.mine === 'true') {
+    if (query.status) filter.status = query.status;
+  } else {
+    filter.status = 'Active';
+  }
 
   const skills = parseCsv(query.skills);
   if (skills.length) filter.skills = { $in: skills };
@@ -149,6 +155,7 @@ export const updateJob = asyncHandler(async (req, res) => {
   if (!job) throw notFound('Job not found');
   if (!canManageJob(req, job)) throw forbidden('Not allowed to update this job');
 
+  const isEmployer = req.user.role === 'employer';
   const allowed = [
     'title',
     'category',
@@ -164,12 +171,36 @@ export const updateJob = asyncHandler(async (req, res) => {
     'featured',
   ];
   allowed.forEach((field) => {
+    // Employers cannot publish/feature a job directly through an edit.
+    if (isEmployer && (field === 'status' || field === 'featured')) return;
     if (req.body[field] !== undefined) job[field] = req.body[field];
   });
   if (req.body.salaryRange !== undefined) job.salary = req.body.salaryRange;
+
+  if (isEmployer) {
+    // Any employer edit must be reviewed before the job is publicly visible again.
+    job.status = 'Pending Review';
+  }
+
   await job.save();
 
-  return sendSuccess(res, job, 'Job updated successfully');
+  if (isEmployer) {
+    await Notification.create({
+      user: job.postedBy,
+      type: 'System',
+      title: 'Job Sent for Verification',
+      message: `Your changes to "${job.title}" were saved. The job is hidden from job seekers until an admin approves it.`,
+      link: '/employer-jobs',
+    });
+  }
+
+  return sendSuccess(
+    res,
+    job,
+    isEmployer
+      ? 'Job updated and sent for admin verification. It will be visible once approved.'
+      : 'Job updated successfully'
+  );
 });
 
 export const deleteJob = asyncHandler(async (req, res) => {
@@ -190,6 +221,10 @@ export const setJobStatus = asyncHandler(async (req, res) => {
   const job = await Job.findById(req.params.id);
   if (!job) throw notFound('Job not found');
   if (!canManageJob(req, job)) throw forbidden('Not allowed to change this job status');
+
+  if (req.user.role === 'employer' && req.body.status === 'Active') {
+    throw forbidden('An admin must verify the job before it can be published again');
+  }
 
   job.status = req.body.status;
   await job.save({ validateBeforeSave: false });

@@ -14,19 +14,21 @@ export default function BrowseJobsPage() {
   const q = params.get("q") || "";
   const category = params.get("category") || "";
   const location = params.get("location") || "";
-  const [draft, setDraft] = useState({ q, category, location });
+  const jobType = params.get("jobType") || "";
+  const [draft, setDraft] = useState({ q, category, location, jobType });
 
   useEffect(() => {
-    setDraft({ q, category, location });
-  }, [q, category, location]);
+    setDraft({ q, category, location, jobType });
+  }, [q, category, location, jobType]);
 
   const queryString = useMemo(() => {
     const next = new URLSearchParams({ limit: "50" });
     if (q) next.set("q", q);
     if (category) next.set("category", category);
     if (location) next.set("location", location);
+    if (jobType) next.set("jobType", jobType);
     return `?${next.toString()}`;
-  }, [q, category, location]);
+  }, [q, category, location, jobType]);
 
   const jobsState = useApiData(() => apiEndpoints.jobs(queryString), [queryString]);
   const metaState = useApiData(() => apiEndpoints.meta(), []);
@@ -34,22 +36,50 @@ export default function BrowseJobsPage() {
   const jobs = jobsState.data?.data || [];
   const categories = metaState.data?.data?.categories || [];
   const locations = metaState.data?.data?.locations || [];
+  const jobTypes = metaState.data?.data?.jobTypes || [];
+
+  function pushFilters(nextDraft) {
+    const next = new URLSearchParams();
+    if (nextDraft.q.trim()) next.set("q", nextDraft.q.trim());
+    if (nextDraft.category) next.set("category", nextDraft.category);
+    if (nextDraft.location) next.set("location", nextDraft.location);
+    if (nextDraft.jobType) next.set("jobType", nextDraft.jobType);
+    setParams(next);
+  }
 
   function applyFilters(event) {
     event.preventDefault();
-    const next = new URLSearchParams();
-    if (draft.q.trim()) next.set("q", draft.q.trim());
-    if (draft.category) next.set("category", draft.category);
-    if (draft.location) next.set("location", draft.location);
-    setParams(next);
+    pushFilters(draft);
   }
+
+  function onSelectChange(key, value) {
+    const nextDraft = { ...draft, [key]: value };
+    setDraft(nextDraft);
+    // Apply immediately for dropdowns so filtering feels responsive.
+    pushFilters(nextDraft);
+  }
+
+  function clearFilters() {
+    const empty = { q: "", category: "", location: "", jobType: "" };
+    setDraft(empty);
+    setParams(new URLSearchParams());
+  }
+
+  const hasFilters = Boolean(q || category || location || jobType);
 
   return (
     <>
       <div className="container mx-auto max-w-[1280px] px-5">
         <div className="browse-layout mt-[30px] grid grid-cols-1 gap-[30px] lg:grid-cols-[280px_minmax(0,1fr)]">
           <aside className="filter-box h-fit rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-sm [&_h3]:mb-5 [&_h3]:border-b [&_h3]:border-[#E2E8F0] [&_h3]:pb-[10px] [&_h3]:text-lg">
-            <h3>Filter Jobs</h3>
+            <div className="mb-5 flex items-center justify-between border-b border-[#E2E8F0] pb-[10px]">
+              <h3 className="!mb-0 !border-0 !pb-0">Filter Jobs</h3>
+              {hasFilters && (
+                <button className="text-xs font-semibold text-[#4F46E5] hover:underline" onClick={clearFilters} type="button">
+                  Clear
+                </button>
+              )}
+            </div>
             <form onSubmit={applyFilters}>
               <div className="mb-5 [&_label]:mb-2 [&_label]:block [&_label]:text-sm [&_label]:font-medium">
                 <label htmlFor="job-search">Keyword</label>
@@ -57,7 +87,7 @@ export default function BrowseJobsPage() {
                   className={selectClass}
                   id="job-search"
                   onChange={(event) => setDraft({ ...draft, q: event.target.value })}
-                  placeholder="Title or skill"
+                  placeholder="Title, skill, or company"
                   type="text"
                   value={draft.q}
                 />
@@ -67,7 +97,7 @@ export default function BrowseJobsPage() {
                 <select
                   className={selectClass}
                   id="job-category"
-                  onChange={(event) => setDraft({ ...draft, category: event.target.value })}
+                  onChange={(event) => onSelectChange("category", event.target.value)}
                   value={draft.category}
                 >
                   <option value="">All Categories</option>
@@ -77,11 +107,25 @@ export default function BrowseJobsPage() {
                 </select>
               </div>
               <div className="mb-5 [&_label]:mb-2 [&_label]:block [&_label]:text-sm [&_label]:font-medium">
+                <label htmlFor="job-type">Job Type</label>
+                <select
+                  className={selectClass}
+                  id="job-type"
+                  onChange={(event) => onSelectChange("jobType", event.target.value)}
+                  value={draft.jobType}
+                >
+                  <option value="">Any Type</option>
+                  {jobTypes.map((item) => (
+                    <option key={item} value={item}>{item}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="mb-5 [&_label]:mb-2 [&_label]:block [&_label]:text-sm [&_label]:font-medium">
                 <label htmlFor="job-location">Location</label>
                 <select
                   className={selectClass}
                   id="job-location"
-                  onChange={(event) => setDraft({ ...draft, location: event.target.value })}
+                  onChange={(event) => onSelectChange("location", event.target.value)}
                   value={draft.location}
                 >
                   <option value="">Any Location</option>

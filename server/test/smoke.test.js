@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import mongoose from 'mongoose';
 import request from 'supertest';
@@ -122,7 +122,7 @@ describe('HireFlow API smoke tests', () => {
         category: 'IT & Software',
         jobType: 'Full Time',
         location: 'Dhaka, BD',
-        salary: '৳ 80,000 - 120,000',
+        salary: 'à§³ 80,000 - 120,000',
         skills: 'React.js, JavaScript, Node.js',
         description: 'Build great products',
         applicationDeadline: new Date(Date.now() + 86400000).toISOString(),
@@ -181,7 +181,7 @@ describe('HireFlow API smoke tests', () => {
       .get('/api/notifications')
       .set('Authorization', auth(seekerToken))
       .expect(200);
-    assert.ok(notifications.body.data.some((n) => n.title === 'Application Update'));
+    assert.ok(notifications.body.data.some((n) => n.type === 'Application Update'));
 
     await request(app)
       .post('/api/interviews')

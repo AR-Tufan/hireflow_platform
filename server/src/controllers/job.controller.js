@@ -6,6 +6,7 @@ import { badRequest, forbidden, notFound } from '../utils/apiError.js';
 import { sendSuccess } from '../utils/response.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { getPagination, buildMeta, parseBoolean, parseCsv } from '../utils/query.js';
+import { scoreApplication } from '../utils/resumeSkills.js';
 
 function canManageJob(req, job) {
   return req.user.role === 'admin' || String(job.postedBy) === String(req.user._id);
@@ -14,7 +15,7 @@ function canManageJob(req, job) {
 function buildJobFilter(query) {
   const filter = {};
   if (query.category) filter.category = query.category;
-  if (query.jobType) filter.jobType = query.jobType;
+  if (query.jobType || query.type) filter.jobType = query.jobType || query.type;
   if (query.location) filter.location = new RegExp(String(query.location), 'i');
   if (query.status) filter.status = query.status;
   else if (query.mine !== 'true') filter.status = { $ne: 'Draft' };
@@ -228,6 +229,30 @@ export const getJobApplicants = asyncHandler(async (req, res) => {
   return sendSuccess(res, applications, 'Applicants retrieved', 200, buildMeta(total, page, limit));
 });
 
+async function refreshApplicationScore(application, jobSkills) {
+  const applicant = application.applicant || {};
+  const resume = applicant.resume || {};
+  const resumeUrl = application.resumeUrl || resume.resumeUrl || '';
+  const { score, matchedSkills, missingSkills } = await scoreApplication({
+    jobSkills: jobSkills || [],
+    profileSkills: resume.skills || [],
+    resumeUrl,
+  });
+
+  const changed =
+    application.matchScore !== score ||
+    JSON.stringify(application.matchedSkills || []) !== JSON.stringify(matchedSkills) ||
+    JSON.stringify(application.missingSkills || []) !== JSON.stringify(missingSkills);
+
+  if (changed) {
+    application.matchScore = score;
+    application.matchedSkills = matchedSkills;
+    application.missingSkills = missingSkills;
+    await application.save();
+  }
+  return application;
+}
+
 export const getJobRanking = asyncHandler(async (req, res) => {
   const job = await Job.findById(req.params.id);
   if (!job) throw notFound('Job not found');
@@ -236,6 +261,12 @@ export const getJobRanking = asyncHandler(async (req, res) => {
   const applicants = await Application.find({ job: job._id })
     .sort({ matchScore: -1, createdAt: -1 })
     .populate('applicant', 'name email resume phone location');
+
+  // Recompute scores from resume PDF/profile so existing applications get ranked.
+  await Promise.all(
+    applicants.map((application) => refreshApplicationScore(application, job.skills || []))
+  );
+  applicants.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0) || new Date(a.createdAt) - new Date(b.createdAt));
 
   const ranked = applicants.map((application, index) => ({
     rank: index + 1,

@@ -2,7 +2,7 @@ import Application from '../models/Application.js';
 import Job from '../models/Job.js';
 import User from '../models/User.js';
 import Notification from '../models/Notification.js';
-import { calculateMatch } from '../utils/matchScore.js';
+import { scoreApplication } from '../utils/resumeSkills.js';
 import { badRequest, forbidden, notFound } from '../utils/apiError.js';
 import { sendSuccess } from '../utils/response.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
@@ -40,10 +40,12 @@ export const applyToJob = asyncHandler(async (req, res) => {
   }
 
   const seeker = await User.findById(req.user._id);
-  const { score, matchedSkills, missingSkills } = calculateMatch(
-    job.skills,
-    seeker.resume?.skills || []
-  );
+  const resumeUrl = req.body.resumeUrl || seeker.resume?.resumeUrl || '';
+  const { score, matchedSkills, missingSkills, source } = await scoreApplication({
+    jobSkills: job.skills || [],
+    profileSkills: seeker.resume?.skills || [],
+    resumeUrl,
+  });
 
   const application = await Application.create({
     job: job._id,
@@ -54,18 +56,21 @@ export const applyToJob = asyncHandler(async (req, res) => {
     matchedSkills,
     missingSkills,
     coverLetter: req.body.coverLetter || '',
-    resumeUrl: req.body.resumeUrl || seeker.resume?.resumeUrl || '',
+    resumeUrl,
     status: 'Pending',
   });
 
   job.applicantsCount += 1;
   await job.save({ validateBeforeSave: false });
 
+  const rankingNote = source.resumeParsed
+    ? ` Match score: ${score}% (based on resume PDF + profile).`
+    : ` Match score: ${score}% (based on profile skills).`;
   await createNotification(
     job.postedBy,
     'New Applicant',
     'New Applicant',
-    `${seeker.name} applied for ${job.title}.`,
+    `${seeker.name} applied for ${job.title}.${rankingNote}`,
     `/employer-applicant-detail?id=${application._id}`
   );
 

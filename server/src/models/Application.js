@@ -20,6 +20,58 @@ const timelineSchema = new Schema(
   { _id: false }
 );
 
+const rankingBreakdownSchema = new Schema(
+  {
+    key: { type: String, trim: true },
+    label: { type: String, trim: true },
+    score: { type: Number, min: 0, max: 100 },
+    configuredWeight: { type: Number, default: 0 },
+    effectiveWeight: { type: Number, default: 0 },
+    contribution: { type: Number, default: 0 },
+    reason: { type: String, trim: true, default: '' },
+  },
+  { _id: false }
+);
+
+const rankingSchema = new Schema(
+  {
+    overall: { type: Number, min: 0, max: 100, default: 0 },
+    skillMatch: { type: Number, min: 0, max: 100, default: 0 },
+    matchedCount: { type: Number, default: 0 },
+    requiredCount: { type: Number, default: 0 },
+    matchedSkills: [{ type: String, trim: true }],
+    missingSkills: [{ type: String, trim: true }],
+    breakdown: { type: [rankingBreakdownSchema], default: () => [] },
+    explanation: { type: String, trim: true, default: '' },
+    relevantExperience: {
+      available: { type: Boolean, default: false },
+      score: { type: Number, default: 0 },
+      relevantCount: { type: Number, default: 0 },
+      total: { type: Number, default: 0 },
+    },
+    relevantProjects: {
+      available: { type: Boolean, default: false },
+      score: { type: Number, default: 0 },
+      relevantCount: { type: Number, default: 0 },
+      total: { type: Number, default: 0 },
+    },
+    educationRelevance: {
+      available: { type: Boolean, default: false },
+      score: { type: Number, default: 0 },
+      relevantCount: { type: Number, default: 0 },
+      total: { type: Number, default: 0 },
+    },
+    extraction: {
+      status: { type: String, trim: true, default: 'none' },
+      message: { type: String, trim: true, default: '' },
+      pageCount: { type: Number, default: 0 },
+    },
+    jobSkillsHash: { type: String, default: '' },
+    calculatedAt: { type: Date },
+  },
+  { _id: false }
+);
+
 const applicationSchema = new Schema(
   {
     job: { type: Schema.Types.ObjectId, ref: 'Job', required: true, index: true },
@@ -33,6 +85,8 @@ const applicationSchema = new Schema(
       index: true,
     },
     matchScore: { type: Number, min: 0, max: 100, default: 0 },
+    // Transparent, persisted explanation of how matchScore was calculated.
+    ranking: { type: rankingSchema, default: () => ({}) },
     matchedSkills: [{ type: String, trim: true }],
     missingSkills: [{ type: String, trim: true }],
     coverLetter: { type: String, trim: true, default: '' },

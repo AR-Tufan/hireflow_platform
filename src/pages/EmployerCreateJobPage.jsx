@@ -5,6 +5,7 @@ import { ErrorState, LoadingState } from "../components/AsyncState";
 import { FormMessage, submitButtonClass } from "../components/AuthUi";
 import { useApiData } from "../hooks/useApiData";
 import { apiEndpoints, getErrorMessage } from "../lib/api";
+import { normalizeSalary } from "../lib/format";
 
 const fieldClass =
   "[&_label]:mb-2 [&_label]:block [&_label]:text-sm [&_label]:font-medium [&_input]:w-full [&_input]:rounded-lg [&_input]:border [&_input]:border-[#E2E8F0] [&_input]:p-3 [&_input]:outline-none [&_select]:w-full [&_select]:rounded-lg [&_select]:border [&_select]:border-[#E2E8F0] [&_select]:p-3 [&_select]:outline-none [&_textarea]:w-full [&_textarea]:rounded-lg [&_textarea]:border [&_textarea]:border-[#E2E8F0] [&_textarea]:p-3 [&_input:focus]:border-[#4F46E5] [&_input:focus]:ring-4 [&_input:focus]:ring-indigo-100 [&_select:focus]:border-[#4F46E5] [&_textarea:focus]:border-[#4F46E5]";
@@ -14,7 +15,7 @@ const emptyForm = {
   category: "IT & Software",
   jobType: "Full Time",
   location: "Dhaka, Bangladesh",
-  salary: "",
+  salary: "৳ ",
   skills: "",
   description: "",
   applicationDeadline: "",
@@ -59,7 +60,7 @@ export default function EmployerCreateJobPage() {
       category: job.category || "IT & Software",
       jobType: job.jobType || "Full Time",
       location: job.location || "",
-      salary: job.salary || "",
+      salary: job.salary || "৳ ",
       skills: (job.skills || []).join(", "),
       description: job.description || "",
       applicationDeadline: job.applicationDeadline ? String(job.applicationDeadline).slice(0, 10) : "",
@@ -77,6 +78,7 @@ export default function EmployerCreateJobPage() {
     try {
       const payload = {
         ...form,
+        salary: normalizeSalary(form.salary),
         skills: form.skills.split(",").map((item) => item.trim()).filter(Boolean),
       };
       if (!payload.applicationDeadline) delete payload.applicationDeadline;

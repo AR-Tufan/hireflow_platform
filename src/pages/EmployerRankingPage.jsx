@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
+import SecureFileLink from "../components/SecureFileLink";
 import { EmptyState, ErrorState, LoadingState } from "../components/AsyncState";
 import { useApiData } from "../hooks/useApiData";
-import { apiEndpoints } from "../lib/api";
+import { apiEndpoints, getErrorMessage } from "../lib/api";
 
 function scoreColor(score) {
   if (score >= 80) return "#10B981";
@@ -11,8 +12,58 @@ function scoreColor(score) {
   return "#ef4444";
 }
 
+function ScoreBar({ label, score, suffix = "%" }) {
+  const value = Math.max(0, Math.min(100, Number(score) || 0));
+  return (
+    <div className="min-w-[180px]">
+      <div className="mb-1 flex items-center justify-between text-xs text-slate-500">
+        <span>{label}</span>
+        <strong style={{ color: scoreColor(value) }}>{value}{suffix}</strong>
+      </div>
+      <div className="h-2 w-full rounded bg-slate-200">
+        <div className="h-2 rounded" style={{ width: `${value}%`, background: scoreColor(value) }} />
+      </div>
+    </div>
+  );
+}
+
+function SkillTags({ title, skills, tone }) {
+  const tones = {
+    match: "border-emerald-200 bg-emerald-50 text-emerald-700",
+    missing: "border-red-200 bg-red-50 text-red-700",
+  };
+  return (
+    <div>
+      <div className="mb-2 text-xs font-semibold text-slate-600">{title}</div>
+      <div className="flex flex-wrap gap-2">
+        {(skills || []).length ? (
+          skills.map((skill, index) => (
+            <span
+              className={`rounded-full border px-3 py-1 text-xs font-medium ${tones[tone] || tones.match}`}
+              key={`${skill}-${index}`}
+            >
+              {skill}
+            </span>
+          ))
+        ) : (
+          <span className="text-xs text-slate-400">None</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function relevanceLabel(value) {
+  if (!value || !value.available) return "Not available";
+  return `${value.relevantCount}/${value.total} relevant`;
+}
+
 export default function EmployerRankingPage() {
   const [params, setParams] = useSearchParams();
+  const [sort, setSort] = useState("score-desc");
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState("");
+
   const jobsState = useApiData(() => apiEndpoints.myJobs(), []);
   const jobs = jobsState.data?.data || [];
   const selectedJobId = params.get("job") || jobs[0]?._id || "";
@@ -28,7 +79,26 @@ export default function EmployerRankingPage() {
     [selectedJobId]
   );
   const ranked = rankingState.data?.data || [];
-  const selectedJob = jobs.find((j) => j._id === selectedJobId);
+  const selectedJob = jobs.find((job) => job._id === selectedJobId);
+
+  const displayed = [...ranked].sort((a, b) => {
+    const diff = (Number(a.matchScore) || 0) - (Number(b.matchScore) || 0);
+    return sort === "score-asc" ? diff : -diff;
+  });
+
+  async function handleRefresh() {
+    if (!selectedJobId) return;
+    setRefreshing(true);
+    setRefreshError("");
+    try {
+      await apiEndpoints.jobRanking(selectedJobId, { force: true });
+      rankingState.reload();
+    } catch (error) {
+      setRefreshError(getErrorMessage(error));
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   return (
     <div className="container mx-auto max-w-[1280px] px-5">
@@ -39,7 +109,7 @@ export default function EmployerRankingPage() {
           <div className="dashboard-box rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">
             <h2>Smart Candidate Ranking</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Select a job to see candidates ranked by match score (computed from job skills vs. candidate resume skills).
+              Applicants are ranked from the skills detected in their uploaded CV against this job's required skills, with experience and project relevance as supporting factors.
             </p>
 
             {jobsState.loading && <div className="mt-4"><LoadingState label="Loading your jobs..." /></div>}
@@ -48,18 +118,43 @@ export default function EmployerRankingPage() {
               <div className="mt-4"><EmptyState message="You have no jobs yet. Post a job to see candidate rankings." /></div>
             )}
             {!jobsState.loading && jobs.length > 0 && (
-              <select
-                className="mt-4 w-full max-w-[420px] rounded-lg border border-[#E2E8F0] p-3 text-sm outline-none focus:border-[#4F46E5] focus:ring-4 focus:ring-indigo-100"
-                onChange={(e) => setParams({ job: e.target.value })}
-                value={selectedJobId}
-              >
-                {jobs.map((job) => (
-                  <option key={job._id} value={job._id}>
-                    {job.title} ({job.applicantsCount ?? 0} applicants)
-                  </option>
-                ))}
-              </select>
+              <div className="mt-4 flex flex-wrap items-end gap-3">
+                <label className="min-w-[260px] flex-1 text-sm text-slate-600">
+                  Select job
+                  <select
+                    className="mt-2 w-full rounded-lg border border-[#E2E8F0] p-3 text-sm outline-none focus:border-[#4F46E5] focus:ring-4 focus:ring-indigo-100"
+                    onChange={(event) => setParams({ job: event.target.value })}
+                    value={selectedJobId}
+                  >
+                    {jobs.map((job) => (
+                      <option key={job._id} value={job._id}>
+                        {job.title} ({job.applicantsCount ?? 0} applicants)
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-sm text-slate-600">
+                  Sort by score
+                  <select
+                    className="mt-2 rounded-lg border border-[#E2E8F0] p-3 text-sm outline-none focus:border-[#4F46E5] focus:ring-4 focus:ring-indigo-100"
+                    onChange={(event) => setSort(event.target.value)}
+                    value={sort}
+                  >
+                    <option value="score-desc">Highest first</option>
+                    <option value="score-asc">Lowest first</option>
+                  </select>
+                </label>
+                <button
+                  className="rounded-xl border border-[#4F46E5] px-4 py-3 text-sm font-semibold text-[#4F46E5] transition hover:bg-[#4F46E5] hover:text-white disabled:opacity-60"
+                  disabled={refreshing || rankingState.loading}
+                  onClick={handleRefresh}
+                  type="button"
+                >
+                  {refreshing ? "Refreshing..." : "Recalculate"}
+                </button>
+              </div>
             )}
+            {refreshError && <div className="mt-3"><ErrorState message={refreshError} /></div>}
           </div>
 
           <div className="dashboard-box rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">
@@ -68,7 +163,7 @@ export default function EmployerRankingPage() {
                 {selectedJob ? `Ranking for: ${selectedJob.title}` : "Candidate ranking"}
               </h3>
               {selectedJob && (
-                <span className="text-xs text-slate-500">{selectedJob.applicantsCount ?? 0} total applicants</span>
+                <span className="text-xs text-slate-500">{ranked.length} ranked applicant(s)</span>
               )}
             </div>
 
@@ -78,54 +173,67 @@ export default function EmployerRankingPage() {
               <EmptyState message="No applicants for this job yet. Once candidates apply, their match scores will appear here." />
             )}
 
-            {!rankingState.loading && !rankingState.error && ranked.length > 0 && (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left">
-                  <thead>
-                    <tr className="border-b-2 border-[#E2E8F0]">
-                      <th className="py-[10px]">Rank</th>
-                      <th className="py-[10px]">Candidate</th>
-                      <th className="py-[10px]">Experience</th>
-                      <th className="py-[10px]">Match Score</th>
-                      <th className="py-[10px]">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {ranked.map((row) => {
-                      const color = scoreColor(row.matchScore || 0);
-                      return (
-                        <tr className="border-b border-[#E2E8F0]" key={row.applicationId}>
-                          <td className="py-[15px] text-lg font-bold" style={{ color: row.rank === 1 ? "#4F46E5" : "#64748B" }}>
-                            {row.rank}
-                          </td>
-                          <td className="py-[15px]">
-                            <strong>{row.candidate || "Candidate"}</strong>
-                            <div className="text-xs text-slate-500">{row.email || ""}</div>
-                          </td>
-                          <td className="py-[15px] text-sm text-slate-600">
-                            {row.yearsExperience ? `${row.yearsExperience} role(s)` : "—"}
-                          </td>
-                          <td className="py-[15px]">
-                            <div className="flex items-center gap-3">
-                              <div className="h-2 w-[120px] rounded bg-slate-200">
-                                <div className="h-2 rounded" style={{ width: `${Math.min(100, row.matchScore || 0)}%`, background: color }} />
-                              </div>
-                              <strong style={{ color }}>{row.matchScore ?? 0}%</strong>
-                            </div>
-                          </td>
-                          <td className="py-[15px]">
+            {!rankingState.loading && !rankingState.error && displayed.length > 0 && (
+              <div className="flex flex-col gap-4">
+                {displayed.map((row, index) => {
+                  const color = scoreColor(row.matchScore || 0);
+                  const profile = row.profile || {};
+                  return (
+                    <article className="rounded-2xl border border-[#E2E8F0] p-5" key={row.applicationId}>
+                      <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div className="flex items-start gap-4">
+                          <div
+                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold"
+                            style={{ background: `${color}1A`, color }}
+                          >
+                            #{index + 1}
+                          </div>
+                          <div>
+                            <h4 className="m-0 text-lg font-semibold text-slate-900">{row.candidate || "Candidate"}</h4>
+                            <p className="m-0 text-xs text-slate-500">
+                              {[profile.headline, row.location, row.email, row.phone].filter(Boolean).join(" | ") || "No profile details"}
+                            </p>
+                            <p className="mt-1 text-xs text-slate-500">
+                              Experience: {relevanceLabel(row.relevantExperience)} · Projects: {relevanceLabel(row.relevantProjects)}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-5">
+                          <ScoreBar label="Overall match" score={row.matchScore} />
+                          <ScoreBar label="Skill match" score={row.skillMatch} />
+                          <div className="flex gap-2">
                             <Link
-                              className="inline-flex cursor-pointer items-center justify-center rounded-xl border border-[#4F46E5] bg-transparent px-3 py-1.5 text-xs font-semibold text-[#4F46E5] no-underline transition hover:bg-[#4F46E5] hover:text-white"
+                              className="inline-flex cursor-pointer items-center justify-center rounded-xl border border-[#4F46E5] px-3 py-2 text-xs font-semibold text-[#4F46E5] no-underline transition hover:bg-[#4F46E5] hover:text-white"
                               to={`/employer-applicant-detail?id=${row.applicationId}`}
                             >
                               View Profile
                             </Link>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                            {row.hasCv && (
+                              <SecureFileLink
+                                className="inline-flex cursor-pointer items-center justify-center rounded-xl bg-[#4F46E5] px-3 py-2 text-xs font-semibold text-white no-underline transition hover:bg-[#4338CA] disabled:opacity-60"
+                                path={apiEndpoints.applicationResumeFilePath(row.applicationId)}
+                              >
+                                View CV
+                              </SecureFileLink>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 grid gap-4 md:grid-cols-2">
+                        <SkillTags title="Matched skills" skills={row.matchedSkills} tone="match" />
+                        <SkillTags title="Missing required skills" skills={row.missingSkills} tone="missing" />
+                      </div>
+
+                      <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-500">
+                        {row.explanation || "Score breakdown is not available for this application."}
+                      </p>
+                      {row.extraction?.status && row.extraction.status !== "ok" && (
+                        <p className="mt-1 text-xs text-amber-700">CV note: {row.extraction.message}</p>
+                      )}
+                    </article>
+                  );
+                })}
               </div>
             )}
           </div>

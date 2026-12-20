@@ -184,6 +184,16 @@ export default function SeekerResumePage() {
             ) : (
               <>
                 <FormMessage error={uploadError} success={uploadSuccess} />
+                {resume.analysis?.status && resume.analysis.status !== "ok" && (
+                  <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800" role="status">
+                    CV analysis: {resume.analysis.message}
+                  </div>
+                )}
+                {resume.analysis?.status === "ok" && (
+                  <p className="mt-3 text-xs text-slate-500">
+                    Detected {resume.analysis.skills?.length || 0} skill(s) from {resume.analysis.pageCount || 1} page(s).
+                  </p>
+                )}
 
                 <div
                   className="cursor-pointer rounded-2xl border-2 border-dashed border-[#C7D2FE] bg-[#F5F7FF] px-6 py-10 text-center transition hover:border-[#4F46E5]"

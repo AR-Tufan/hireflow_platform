@@ -36,6 +36,22 @@ const itemSchema = new Schema(
   { _id: true }
 );
 
+const resumeAnalysisSchema = new Schema(
+  {
+    version: { type: Number, default: 0 },
+    status: { type: String, default: 'none' },
+    message: { type: String, trim: true, default: '' },
+    skills: [{ type: String, trim: true }],
+    canonicalKeys: [{ type: String, trim: true }],
+    headings: [{ type: String, trim: true }],
+    pageCount: { type: Number, default: 0 },
+    charCount: { type: Number, default: 0 },
+    textHash: { type: String, default: '' },
+    extractedAt: { type: Date },
+  },
+  { _id: false }
+);
+
 const resumeSchema = new Schema(
   {
     headline: { type: String, trim: true },
@@ -48,6 +64,8 @@ const resumeSchema = new Schema(
     resumeUrl: { type: String, trim: true },
     resumeFileName: { type: String, trim: true },
     resumeUploadedAt: { type: Date },
+    // Persisted PDF extraction so rankings never re-parse an unchanged CV.
+    analysis: { type: resumeAnalysisSchema, default: () => ({}) },
   },
   { _id: false }
 );

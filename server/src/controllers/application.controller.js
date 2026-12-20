@@ -2,7 +2,13 @@ import Application from '../models/Application.js';
 import Job from '../models/Job.js';
 import User from '../models/User.js';
 import Notification from '../models/Notification.js';
-import { scoreApplication } from '../utils/resumeSkills.js';
+import {
+  analyzeResumeForRanking,
+  jobSkillsHash,
+  rankApplication,
+  serializeRanking,
+} from '../services/candidateRanking.service.js';
+import { syncResumeAnalysis } from '../services/rankingPersistence.service.js';
 import { badRequest, forbidden, notFound } from '../utils/apiError.js';
 import { sendSuccess } from '../utils/response.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
@@ -41,11 +47,23 @@ export const applyToJob = asyncHandler(async (req, res) => {
 
   const seeker = await User.findById(req.user._id);
   const resumeUrl = req.body.resumeUrl || seeker.resume?.resumeUrl || '';
-  const { score, matchedSkills, missingSkills, source } = await scoreApplication({
-    jobSkills: job.skills || [],
-    profileSkills: seeker.resume?.skills || [],
+  const seekerResume = seeker.resume?.toObject?.() || seeker.resume || {};
+
+  // Extract once, persist the result on the seeker profile, then rank against
+  // this job's current requirements.
+  const { analysis, candidateSkills, extractedNow } = await analyzeResumeForRanking({
+    resume: seekerResume,
     resumeUrl,
   });
+  const ranking = rankApplication({
+    job: job.toObject?.() || job,
+    candidateSkills,
+    profile: seekerResume,
+    analysis,
+  });
+  const score = ranking.overall;
+  const matchedSkills = ranking.matchedSkills;
+  const missingSkills = ranking.missingSkills;
 
   const application = await Application.create({
     job: job._id,
@@ -53,6 +71,7 @@ export const applyToJob = asyncHandler(async (req, res) => {
     company: job.company,
     employer: job.postedBy,
     matchScore: score,
+    ranking: serializeRanking(ranking, jobSkillsHash(job), analysis),
     matchedSkills,
     missingSkills,
     coverLetter: req.body.coverLetter || '',
@@ -60,12 +79,18 @@ export const applyToJob = asyncHandler(async (req, res) => {
     status: 'Pending',
   });
 
+  if (extractedNow) {
+    await syncResumeAnalysis(seeker._id, analysis, candidateSkills);
+  }
+
   job.applicantsCount += 1;
   await job.save({ validateBeforeSave: false });
 
-  const rankingNote = source.resumeParsed
-    ? ` Match score: ${score}% (based on resume PDF + profile).`
-    : ` Match score: ${score}% (based on profile skills).`;
+  const cvNote =
+    analysis.status === 'ok'
+      ? 'based on resume PDF + profile'
+      : `based on profile skills only (${analysis.message || 'CV text unavailable'})`;
+  const rankingNote = ` Match score: ${score}% (${cvNote}).`;
   await createNotification(
     job.postedBy,
     'New Applicant',

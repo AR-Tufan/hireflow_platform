@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import { EmptyState, ErrorState, LoadingState } from "../components/AsyncState";
@@ -8,12 +9,13 @@ import { formatDate } from "../lib/format";
 
 export default function EmployerApplicantsPage() {
   const [params] = useSearchParams();
+  const [sort, setSort] = useState("recent");
   const jobId = params.get("job");
 
   const jobState = useApiData(() => (jobId ? apiEndpoints.job(jobId) : Promise.resolve(null)), [jobId]);
   const applicantsState = useApiData(
-    () => (jobId ? apiEndpoints.jobApplicants(jobId) : Promise.resolve(null)),
-    [jobId]
+    () => (jobId ? apiEndpoints.jobApplicants(jobId, `?sort=${sort}`) : Promise.resolve(null)),
+    [jobId, sort]
   );
 
   const jobTitle = jobState.data?.data?.title;
@@ -26,9 +28,22 @@ export default function EmployerApplicantsPage() {
 
         <main className="dashboard-content flex flex-col gap-6">
           <div className="dashboard-box rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">
-            <h2>
-              Applicants for: <span className="text-[#4F46E5]">{jobTitle || "selected job"}</span>
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2>
+                Applicants for: <span className="text-[#4F46E5]">{jobTitle || "selected job"}</span>
+              </h2>
+              <label className="text-sm text-slate-600">
+                Sort by
+                <select
+                  className="mt-2 rounded-lg border border-[#E2E8F0] p-2 text-sm outline-none focus:border-[#4F46E5]"
+                  onChange={(event) => setSort(event.target.value)}
+                  value={sort}
+                >
+                  <option value="recent">Most recent</option>
+                  <option value="score">Matching score</option>
+                </select>
+              </label>
+            </div>
           </div>
 
           {!jobId && (
@@ -68,6 +83,11 @@ export default function EmployerApplicantsPage() {
                         <span className="rounded-md bg-emerald-50 px-2 py-1 text-xs font-bold text-emerald-700">
                           {application.matchScore ?? 0}% Match
                         </span>
+                        {application.ranking?.skillMatch !== undefined && (
+                          <div className="mt-1 text-xs text-slate-500">
+                            {application.ranking.skillMatch}% skills · {application.ranking.matchedCount ?? 0}/{application.ranking.requiredCount ?? 0} required
+                          </div>
+                        )}
                       </td>
                       <td className="py-[15px]"><StatusBadge status={application.status} /></td>
                       <td className="py-[15px]">

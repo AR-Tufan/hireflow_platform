@@ -7,10 +7,19 @@ import { badRequest, forbidden, notFound } from '../utils/apiError.js';
 import { sendSuccess } from '../utils/response.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { getPagination, buildMeta, parseBoolean, parseCsv } from '../utils/query.js';
-import { scoreApplication } from '../utils/resumeSkills.js';
+import { refreshJobRankings } from '../services/rankingPersistence.service.js';
 
 function canManageJob(req, job) {
   return req.user.role === 'admin' || String(job.postedBy) === String(req.user._id);
+}
+
+// Keep the currency marker on salary values. Existing values that already use
+// Tk/BDT or ৳ are preserved; a bare amount gets the default ৳ prefix.
+export function normalizeSalary(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw || !/\d/.test(raw)) return '';
+  if (/^(৳|tk\.?|bdt\.?)\s*/i.test(raw)) return raw;
+  return `৳ ${raw}`;
 }
 
 function buildJobFilter(query) {
@@ -133,7 +142,7 @@ export const createJob = asyncHandler(async (req, res) => {
     category: req.body.category || 'IT & Software',
     jobType: req.body.jobType || 'Full Time',
     location: req.body.location || company.location,
-    salary: req.body.salary || req.body.salaryRange || '',
+    salary: normalizeSalary(req.body.salary || req.body.salaryRange || ''),
     skills,
     description: req.body.description || '',
     responsibilities: parseCsv(req.body.responsibilities),
@@ -173,9 +182,13 @@ export const updateJob = asyncHandler(async (req, res) => {
   allowed.forEach((field) => {
     // Employers cannot publish/feature a job directly through an edit.
     if (isEmployer && (field === 'status' || field === 'featured')) return;
-    if (req.body[field] !== undefined) job[field] = req.body[field];
+    if (req.body[field] !== undefined) {
+      job[field] = field === 'salary' ? normalizeSalary(req.body[field]) : req.body[field];
+    }
   });
-  if (req.body.salaryRange !== undefined) job.salary = req.body.salaryRange;
+  if (req.body.salaryRange !== undefined) {
+    job.salary = normalizeSalary(req.body.salaryRange);
+  }
 
   if (isEmployer) {
     // Any employer edit must be reviewed before the job is publicly visible again.
@@ -249,7 +262,16 @@ export const getJobApplicants = asyncHandler(async (req, res) => {
   const { page, limit, skip } = getPagination(req.query);
   const filter = { job: job._id };
   if (req.query.status) filter.status = req.query.status;
-  const sort = req.query.sort === 'score' ? { matchScore: -1 } : { createdAt: -1 };
+
+  // Score sorting must use current scores, not stale denormalised values.
+  if (req.query.sort === 'score') await refreshJobRankings(job);
+
+  const sort =
+    req.query.sort === 'score'
+      ? { matchScore: -1, _id: 1 }
+      : req.query.sort === 'oldest'
+        ? { createdAt: 1, _id: 1 }
+        : { createdAt: -1, _id: 1 };
 
   const [applications, total] = await Promise.all([
     Application.find(filter)
@@ -264,53 +286,57 @@ export const getJobApplicants = asyncHandler(async (req, res) => {
   return sendSuccess(res, applications, 'Applicants retrieved', 200, buildMeta(total, page, limit));
 });
 
-async function refreshApplicationScore(application, jobSkills) {
-  const applicant = application.applicant || {};
-  const resume = applicant.resume || {};
-  const resumeUrl = application.resumeUrl || resume.resumeUrl || '';
-  const { score, matchedSkills, missingSkills } = await scoreApplication({
-    jobSkills: jobSkills || [],
-    profileSkills: resume.skills || [],
-    resumeUrl,
-  });
-
-  const changed =
-    application.matchScore !== score ||
-    JSON.stringify(application.matchedSkills || []) !== JSON.stringify(matchedSkills) ||
-    JSON.stringify(application.missingSkills || []) !== JSON.stringify(missingSkills);
-
-  if (changed) {
-    application.matchScore = score;
-    application.matchedSkills = matchedSkills;
-    application.missingSkills = missingSkills;
-    await application.save();
-  }
-  return application;
-}
-
 export const getJobRanking = asyncHandler(async (req, res) => {
   const job = await Job.findById(req.params.id);
   if (!job) throw notFound('Job not found');
   if (!canManageJob(req, job)) throw forbidden('Not allowed to view this ranking');
 
-  const applicants = await Application.find({ job: job._id })
-    .sort({ matchScore: -1, createdAt: -1 })
-    .populate('applicant', 'name email resume phone location');
+  // Only applications for this job are loaded. Scores are recalculated when
+  // requirements or the CV changed; unchanged CVs use persisted extraction.
+  const applications = await refreshJobRankings(job, { force: req.query.force === 'true' });
 
-  // Recompute scores from resume PDF/profile so existing applications get ranked.
-  await Promise.all(
-    applicants.map((application) => refreshApplicationScore(application, job.skills || []))
-  );
-  applicants.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0) || new Date(a.createdAt) - new Date(b.createdAt));
+  const ranked = applications.map((application, index) => {
+    const applicant = application.applicant?.toObject?.() || application.applicant || {};
+    const resume = applicant.resume || {};
+    const ranking = application.ranking || {};
+    const hasCv = Boolean(application.resumeUrl || resume.resumeUrl);
 
-  const ranked = applicants.map((application, index) => ({
-    rank: index + 1,
-    candidate: application.applicant?.name,
-    email: application.applicant?.email,
-    yearsExperience: application.applicant?.resume?.experience?.length || 0,
-    matchScore: application.matchScore,
-    applicationId: application._id,
-  }));
+    return {
+      rank: index + 1,
+      applicationId: application._id,
+      status: application.status,
+      appliedAt: application.createdAt,
+      candidate: applicant.name || 'Candidate',
+      email: applicant.email || '',
+      phone: applicant.phone || '',
+      location: applicant.location || '',
+      avatar: applicant.avatar || '',
+      profile: {
+        headline: resume.headline || '',
+        summary: resume.summary || '',
+        skills: resume.skills || [],
+        experience: resume.experience || [],
+        education: resume.education || [],
+        projects: resume.projects || [],
+      },
+      matchScore: application.matchScore ?? ranking.overall ?? 0,
+      skillMatch: ranking.skillMatch ?? 0,
+      matchedSkills: ranking.matchedSkills || application.matchedSkills || [],
+      missingSkills: ranking.missingSkills || application.missingSkills || [],
+      matchedCount: ranking.matchedCount ?? 0,
+      requiredCount: ranking.requiredCount ?? 0,
+      relevantExperience: ranking.relevantExperience || null,
+      relevantProjects: ranking.relevantProjects || null,
+      educationRelevance: ranking.educationRelevance || null,
+      breakdown: ranking.breakdown || [],
+      explanation: ranking.explanation || '',
+      extraction: ranking.extraction || null,
+      calculatedAt: ranking.calculatedAt || null,
+      hasCv,
+      // The file itself is only reachable through the authorised CV endpoint.
+      cvEndpoint: hasCv ? `/api/users/applications/${application._id}/resume` : '',
+    };
+  });
 
   return sendSuccess(res, ranked, 'Candidate ranking');
 });

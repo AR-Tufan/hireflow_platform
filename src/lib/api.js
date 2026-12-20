@@ -149,11 +149,15 @@ export const apiEndpoints = {
   uploadResume: (formData) => api('/users/me/resume/upload', { method: 'POST', body: formData }),
   deleteResume: () => api('/users/me/resume', { method: 'DELETE' }),
   myResumeFile: (download = false) => apiFileUrl(`/users/me/resume/file${download ? "?download=true" : ""}`),
+  myResumeFilePath: (download = false) =>
+    `/users/me/resume/file${download ? "?download=true" : ""}`,
   applicationResumeFile: (id, download = false) =>
     apiFileUrl(`/users/applications/${id}/resume${download ? "?download=true" : ""}`),
+  applicationResumeFilePath: (id, download = false) =>
+    `/users/applications/${id}/resume${download ? "?download=true" : ""}`,
   jobs: (query = '') => api(`/jobs${query}`),
   job: (id) => api(`/jobs/${id}`),
-  jobRanking: (id) => api(`/jobs/${id}/ranking`),
+  jobRanking: (id, options = {}) => api(`/jobs/${id}/ranking${options.force ? "?force=true" : ""}`),
   apply: (jobId, data) => api(`/applications/apply/${jobId}`, { method: 'POST', body: data }),
   application: (id) => api(`/applications/${id}`),
   shortlistApplication: (id) => api(`/applications/${id}/shortlist`, { method: 'PATCH' }),

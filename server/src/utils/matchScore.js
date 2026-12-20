@@ -1,14 +1,14 @@
-const normalize = (value) => String(value).toLowerCase().replace(/[^a-z0-9+#.]/g, '');
+import { calculateSkillMatch } from '../services/candidateRanking.service.js';
 
+/**
+ * Backwards-compatible helper. Skill comparison now goes through the shared
+ * taxonomy, so "React" matches "React.js" and "JS" matches "JavaScript".
+ */
 export function calculateMatch(requiredSkills = [], candidateSkills = []) {
-  const required = [...new Set(requiredSkills.map(normalize).filter(Boolean))];
-  const candidate = new Set(candidateSkills.map(normalize).filter(Boolean));
-
-  const matchedSkills = required.filter((skill) => candidate.has(skill));
-  const missingSkills = required.filter((skill) => !candidate.has(skill));
-  const score = required.length
-    ? Math.round((matchedSkills.length / required.length) * 100)
-    : 100;
-
-  return { score, matchedSkills, missingSkills };
+  const result = calculateSkillMatch(requiredSkills, candidateSkills);
+  return {
+    score: result.score,
+    matchedSkills: result.matchedSkills,
+    missingSkills: result.missingSkills,
+  };
 }

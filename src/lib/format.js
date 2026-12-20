@@ -5,6 +5,13 @@ export function formatDate(value) {
   return date.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 }
 
+export function normalizeSalary(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw || !/\d/.test(raw)) return "";
+  if (/^(৳|tk\.?|bdt\.?)\s*/i.test(raw)) return raw;
+  return `৳ ${raw}`;
+}
+
 export function formatSalary(job) {
   if (!job) return "—";
   if (job.salary) return job.salary;

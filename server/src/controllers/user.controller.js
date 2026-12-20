@@ -10,6 +10,11 @@ import { badRequest, conflict, forbidden, notFound } from '../utils/apiError.js'
 import { sendSuccess } from '../utils/response.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { uploadDir } from '../config/upload.js';
+import { analyzeResumeForRanking } from '../services/candidateRanking.service.js';
+import {
+  refreshApplicantRankings,
+  syncResumeAnalysis,
+} from '../services/rankingPersistence.service.js';
 
 const PROFILE_FIELDS = [
   'name',
@@ -91,6 +96,8 @@ export const updateResume = asyncHandler(async (req, res) => {
     { $set: { resume: { ...req.user.resume?.toObject?.(), ...updates } } },
     { new: true, runValidators: true }
   );
+  // Profile skills influence ranking, so refresh this seeker's applications.
+  await refreshApplicantRankings(user._id);
   return sendSuccess(res, user.resume, 'Resume updated successfully');
 });
 
@@ -117,13 +124,26 @@ export const uploadResume = asyncHandler(async (req, res) => {
     { new: true, runValidators: true }
   );
 
+  // A new file invalidates any previous extraction. Parse it once and cache
+  // the skills on the profile so request-time ranking never re-reads the PDF.
+  const currentResume = user.resume?.toObject?.() || user.resume || {};
+  const { analysis, candidateSkills } = await analyzeResumeForRanking({
+    resume: { ...currentResume, analysis: null, resumeUploadedAt: null },
+    resumeUrl,
+  });
+  await syncResumeAnalysis(user._id, analysis, candidateSkills);
+
+  // Existing applications must be re-ranked against the latest CV version.
+  await refreshApplicantRankings(user._id);
+
   // Remove the previous CV only when it was stored by this upload endpoint.
   const previousUrl = req.user.resume?.resumeUrl;
   if (previousUrl && previousUrl !== resumeUrl) {
     await removeStoredResumeFile(previousUrl);
   }
 
-  return sendSuccess(res, user.resume, 'CV uploaded successfully');
+  const refreshed = await User.findById(user._id);
+  return sendSuccess(res, refreshed.resume, 'CV uploaded successfully');
 });
 
 export const deleteResume = asyncHandler(async (req, res) => {
@@ -135,12 +155,14 @@ export const deleteResume = asyncHandler(async (req, res) => {
         'resume.resumeUrl': '',
         'resume.resumeFileName': '',
         'resume.resumeUploadedAt': '',
+        'resume.analysis': '',
       },
     },
     { new: true, runValidators: true }
   );
 
   await removeStoredResumeFile(previousUrl);
+  await refreshApplicantRankings(user._id);
   return sendSuccess(res, user.resume, 'CV deleted successfully');
 });
 
@@ -209,12 +231,18 @@ export const getMyResumeFile = asyncHandler(async (req, res) => {
 });
 
 export const getApplicationResumeFile = asyncHandler(async (req, res) => {
-  const application = await Application.findById(req.params.id).populate('applicant', 'resume');
+  const application = await Application.findById(req.params.id)
+    .populate('applicant', 'resume')
+    .populate('job', 'postedBy');
   if (!application) throw notFound('Application not found');
 
   const isApplicant =
     String(application.applicant?._id || application.applicant) === String(req.user._id);
-  const isEmployer = String(application.employer) === String(req.user._id);
+  // Older applications may not have the denormalised employer field, so also
+  // trust the owning job directly.
+  const isEmployer =
+    String(application.employer || '') === String(req.user._id) ||
+    String(application.job?.postedBy || '') === String(req.user._id);
   if (!isApplicant && !isEmployer && req.user.role !== 'admin') {
     throw forbidden('Not allowed to access this CV');
   }

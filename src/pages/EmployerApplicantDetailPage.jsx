@@ -4,6 +4,7 @@ import Sidebar from "../components/Sidebar";
 import { EmptyState, ErrorState, LoadingState } from "../components/AsyncState";
 import { FormMessage } from "../components/AuthUi";
 import StatusBadge from "../components/StatusBadge";
+import SecureFileLink from "../components/SecureFileLink";
 import { useApiData } from "../hooks/useApiData";
 import { apiEndpoints, getErrorMessage } from "../lib/api";
 import { formatDate } from "../lib/format";
@@ -54,8 +55,8 @@ export default function EmployerApplicantDetailPage() {
   const score = Math.max(0, Math.min(100, Number(application?.matchScore) || 0));
   const match = matchLabel(score);
   const hasCv = Boolean(application?.resumeUrl || resume?.resumeUrl);
-  const cvViewUrl = hasCv ? apiEndpoints.applicationResumeFile(id) : "";
-  const cvDownloadUrl = hasCv ? apiEndpoints.applicationResumeFile(id, true) : "";
+  const cvViewPath = hasCv ? apiEndpoints.applicationResumeFilePath(id) : "";
+  const cvDownloadPath = hasCv ? apiEndpoints.applicationResumeFilePath(id, true) : "";
   const cvName = resume?.resumeFileName || "Candidate CV";
 
   async function handleStatus(nextAction) {
@@ -206,6 +207,42 @@ export default function EmployerApplicantDetailPage() {
                     </div>
                   </div>
                 </div>
+
+                <div className="mt-5 rounded-xl border border-[#E2E8F0] bg-slate-50 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong className="text-sm text-slate-800">Score breakdown</strong>
+                    <span className="text-xs font-semibold text-[#4F46E5]">
+                      Skill match: {application.ranking?.skillMatch ?? 0}%
+                    </span>
+                  </div>
+                  {(application.ranking?.breakdown || []).length ? (
+                    <div className="mt-3 grid gap-2 md:grid-cols-2">
+                      {application.ranking.breakdown.map((component) => (
+                        <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs" key={component.key}>
+                          <div className="flex justify-between font-semibold text-slate-700">
+                            <span>{component.label}</span>
+                            <span>{component.score}% × {component.effectiveWeight}% = {component.contribution}%</span>
+                          </div>
+                          <p className="mt-1 text-slate-500">{component.reason}</p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-xs text-slate-500">No breakdown recorded for this application.</p>
+                  )}
+                  <p className="mt-3 text-xs text-slate-500">{application.ranking?.explanation || ""}</p>
+                  {application.ranking?.extraction?.status && application.ranking.extraction.status !== "ok" && (
+                    <p className="mt-1 text-xs text-amber-700">
+                      CV note: {application.ranking.extraction.message}
+                    </p>
+                  )}
+                  {(application.ranking?.relevantExperience?.available || application.ranking?.relevantProjects?.available) && (
+                    <p className="mt-1 text-xs text-slate-500">
+                      Relevant experience: {application.ranking.relevantExperience?.available ? `${application.ranking.relevantExperience.relevantCount}/${application.ranking.relevantExperience.total}` : "n/a"} ·
+                      Relevant projects: {application.ranking.relevantProjects?.available ? `${application.ranking.relevantProjects.relevantCount}/${application.ranking.relevantProjects.total}` : "n/a"}
+                    </p>
+                  )}
+                </div>
               </div>
 
               <div className="dashboard-box rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">
@@ -331,21 +368,19 @@ export default function EmployerApplicantDetailPage() {
                 <div className="![margin-top:20px] flex flex-wrap gap-3">
                   {hasCv ? (
                     <>
-                      <a
-                        className="btn btn-primary inline-flex cursor-pointer items-center justify-center rounded-xl bg-[#4F46E5] px-5 py-3 text-center font-semibold text-white no-underline shadow-sm transition duration-300 hover:-translate-y-0.5 hover:bg-[#4338CA] hover:shadow-md"
-                        href={cvViewUrl}
-                        rel="noreferrer"
-                        target="_blank"
+                      <SecureFileLink
+                        className="btn btn-primary inline-flex cursor-pointer items-center justify-center rounded-xl bg-[#4F46E5] px-5 py-3 text-center font-semibold text-white no-underline shadow-sm transition duration-300 hover:-translate-y-0.5 hover:bg-[#4338CA] hover:shadow-md disabled:opacity-60"
+                        path={cvViewPath}
                       >
                         View CV
-                      </a>
-                      <a
-                        className="btn btn-outline inline-flex cursor-pointer items-center justify-center rounded-xl border border-[#4F46E5] bg-transparent px-5 py-3 text-center font-semibold text-[#4F46E5] no-underline shadow-sm transition duration-300 hover:-translate-y-0.5 hover:bg-[#4F46E5] hover:text-white hover:shadow-md"
+                      </SecureFileLink>
+                      <SecureFileLink
+                        className="btn btn-outline inline-flex cursor-pointer items-center justify-center rounded-xl border border-[#4F46E5] bg-transparent px-5 py-3 text-center font-semibold text-[#4F46E5] no-underline shadow-sm transition duration-300 hover:-translate-y-0.5 hover:bg-[#4F46E5] hover:text-white hover:shadow-md disabled:opacity-60"
                         download={cvName}
-                        href={cvDownloadUrl}
+                        path={cvDownloadPath}
                       >
                         Download CV
-                      </a>
+                      </SecureFileLink>
                     </>
                   ) : (
                     <span className="text-sm text-[#64748B]">No CV uploaded for this application.</span>

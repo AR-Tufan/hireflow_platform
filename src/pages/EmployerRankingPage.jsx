@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import SecureFileLink from "../components/SecureFileLink";
@@ -15,7 +15,7 @@ function scoreColor(score) {
 function ScoreBar({ label, score, suffix = "%" }) {
   const value = Math.max(0, Math.min(100, Number(score) || 0));
   return (
-    <div className="min-w-[180px]">
+    <div className="min-w-[160px]">
       <div className="mb-1 flex items-center justify-between text-xs text-slate-500">
         <span>{label}</span>
         <strong style={{ color: scoreColor(value) }}>{value}{suffix}</strong>
@@ -31,6 +31,7 @@ function SkillTags({ title, skills, tone }) {
   const tones = {
     match: "border-emerald-200 bg-emerald-50 text-emerald-700",
     missing: "border-red-200 bg-red-50 text-red-700",
+    preferred: "border-indigo-200 bg-indigo-50 text-indigo-700",
   };
   return (
     <div>
@@ -53,6 +54,25 @@ function SkillTags({ title, skills, tone }) {
   );
 }
 
+function BulletList({ title, items, tone = "slate" }) {
+  if (!items || items.length === 0) return null;
+  const styles = {
+    slate: "border-slate-200 bg-slate-50 text-slate-700",
+    green: "border-emerald-200 bg-emerald-50 text-emerald-800",
+    amber: "border-amber-200 bg-amber-50 text-amber-800",
+  };
+  return (
+    <div className={`rounded-xl border p-3 ${styles[tone] || styles.slate}`}>
+      <div className="mb-1 text-xs font-semibold">{title}</div>
+      <ul className="m-0 list-disc space-y-1 pl-4 text-xs">
+        {items.map((item, index) => (
+          <li key={`${item}-${index}`}>{item}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function relevanceLabel(value) {
   if (!value || !value.available) return "Not available";
   return `${value.relevantCount}/${value.total} relevant`;
@@ -68,17 +88,17 @@ export default function EmployerRankingPage() {
   const jobs = jobsState.data?.data || [];
   const selectedJobId = params.get("job") || jobs[0]?._id || "";
 
-  useEffect(() => {
-    if (!params.get("job") && jobs[0]?._id) {
-      setParams({ job: jobs[0]._id }, { replace: true });
-    }
-  }, [jobs, params, setParams]);
+  // Keep the URL in sync with the selected job without triggering extra API calls.
+  if (!params.get("job") && jobs[0]?._id) {
+    setParams({ job: jobs[0]._id }, { replace: true });
+  }
 
   const rankingState = useApiData(
     () => (selectedJobId ? apiEndpoints.jobRanking(selectedJobId) : Promise.resolve(null)),
     [selectedJobId]
   );
   const ranked = rankingState.data?.data || [];
+  const aiNotice = rankingState.data?.meta?.notice || "";
   const selectedJob = jobs.find((job) => job._id === selectedJobId);
 
   const displayed = [...ranked].sort((a, b) => {
@@ -86,13 +106,14 @@ export default function EmployerRankingPage() {
     return sort === "score-asc" ? diff : -diff;
   });
 
-  async function handleRefresh() {
+  async function handleRefresh(ai = false) {
     if (!selectedJobId) return;
     setRefreshing(true);
     setRefreshError("");
     try {
-      await apiEndpoints.jobRanking(selectedJobId, { force: true });
-      rankingState.reload();
+      // The refresh endpoint returns the updated ranking directly, so no extra GET is needed.
+      const response = await apiEndpoints.refreshJobRanking(selectedJobId, { ai });
+      rankingState.setData(response);
     } catch (error) {
       setRefreshError(getErrorMessage(error));
     } finally {
@@ -107,9 +128,9 @@ export default function EmployerRankingPage() {
 
         <main className="dashboard-content flex flex-col gap-6">
           <div className="dashboard-box rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">
-            <h2>Smart Candidate Ranking</h2>
+            <h2>AI-Powered Candidate Ranking</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Applicants are ranked from the skills detected in their uploaded CV against this job's required skills, with experience and project relevance as supporting factors.
+              CVs are analysed once with Google Gemini and cached. Each applicant&apos;s score is computed transparently from required skills (50%), relevant experience (20%), education (10%), projects (10%) and semantic relevance (10%). Scores are decision support, never automatic rejections.
             </p>
 
             {jobsState.loading && <div className="mt-4"><LoadingState label="Loading your jobs..." /></div>}
@@ -119,7 +140,7 @@ export default function EmployerRankingPage() {
             )}
             {!jobsState.loading && jobs.length > 0 && (
               <div className="mt-4 flex flex-wrap items-end gap-3">
-                <label className="min-w-[260px] flex-1 text-sm text-slate-600">
+                <label className="min-w-[240px] flex-1 text-sm text-slate-600">
                   Select job
                   <select
                     className="mt-2 w-full rounded-lg border border-[#E2E8F0] p-3 text-sm outline-none focus:border-[#4F46E5] focus:ring-4 focus:ring-indigo-100"
@@ -147,18 +168,32 @@ export default function EmployerRankingPage() {
                 <button
                   className="rounded-xl border border-[#4F46E5] px-4 py-3 text-sm font-semibold text-[#4F46E5] transition hover:bg-[#4F46E5] hover:text-white disabled:opacity-60"
                   disabled={refreshing || rankingState.loading}
-                  onClick={handleRefresh}
+                  onClick={() => handleRefresh(false)}
                   type="button"
                 >
                   {refreshing ? "Refreshing..." : "Recalculate"}
                 </button>
+                <button
+                  className="rounded-xl bg-[#4F46E5] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#4338CA] disabled:opacity-60"
+                  disabled={refreshing || rankingState.loading}
+                  onClick={() => handleRefresh(true)}
+                  title="Regenerate Gemini semantic insights (uses API quota, cached when unavailable)"
+                  type="button"
+                >
+                  Refresh AI Insights
+                </button>
+              </div>
+            )}
+            {aiNotice && (
+              <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                {aiNotice}
               </div>
             )}
             {refreshError && <div className="mt-3"><ErrorState message={refreshError} /></div>}
           </div>
 
           <div className="dashboard-box rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">
-            <div className="mb-4 flex items-center justify-between gap-3">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-base font-semibold text-slate-900">
                 {selectedJob ? `Ranking for: ${selectedJob.title}` : "Candidate ranking"}
               </h3>
@@ -167,7 +202,7 @@ export default function EmployerRankingPage() {
               )}
             </div>
 
-            {selectedJobId && rankingState.loading && <LoadingState label="Loading ranking..." />}
+            {selectedJobId && rankingState.loading && <LoadingState label="Loading AI ranking..." />}
             {selectedJobId && !rankingState.loading && rankingState.error && <ErrorState message={rankingState.error} />}
             {selectedJobId && !rankingState.loading && !rankingState.error && ranked.length === 0 && (
               <EmptyState message="No applicants for this job yet. Once candidates apply, their match scores will appear here." />
@@ -178,6 +213,7 @@ export default function EmployerRankingPage() {
                 {displayed.map((row, index) => {
                   const color = scoreColor(row.matchScore || 0);
                   const profile = row.profile || {};
+                  const semantic = row.semanticRelevance;
                   return (
                     <article className="rounded-2xl border border-[#E2E8F0] p-5" key={row.applicationId}>
                       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -195,13 +231,15 @@ export default function EmployerRankingPage() {
                             </p>
                             <p className="mt-1 text-xs text-slate-500">
                               Experience: {relevanceLabel(row.relevantExperience)} · Projects: {relevanceLabel(row.relevantProjects)}
+                              {profile.yearsOfExperience != null && ` · ${profile.yearsOfExperience} yrs evidenced`}
                             </p>
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-5">
                           <ScoreBar label="Overall match" score={row.matchScore} />
                           <ScoreBar label="Skill match" score={row.skillMatch} />
-                          <div className="flex gap-2">
+                          {semantic?.available && <ScoreBar label="AI semantic" score={semantic.score} />}
+                          <div className="flex flex-wrap gap-2">
                             <Link
                               className="inline-flex cursor-pointer items-center justify-center rounded-xl border border-[#4F46E5] px-3 py-2 text-xs font-semibold text-[#4F46E5] no-underline transition hover:bg-[#4F46E5] hover:text-white"
                               to={`/employer-applicant-detail?id=${row.applicationId}`}
@@ -220,17 +258,39 @@ export default function EmployerRankingPage() {
                         </div>
                       </div>
 
-                      <div className="mt-4 grid gap-4 md:grid-cols-2">
-                        <SkillTags title="Matched skills" skills={row.matchedSkills} tone="match" />
+                      <div className="mt-4 grid gap-4 lg:grid-cols-3">
+                        <SkillTags title="Matched required skills" skills={row.matchedSkills} tone="match" />
                         <SkillTags title="Missing required skills" skills={row.missingSkills} tone="missing" />
+                        <SkillTags title="Preferred skills matched" skills={row.preferredSkillsMatched} tone="preferred" />
                       </div>
 
-                      <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-500">
-                        {row.explanation || "Score breakdown is not available for this application."}
-                      </p>
-                      {row.extraction?.status && row.extraction.status !== "ok" && (
-                        <p className="mt-1 text-xs text-amber-700">CV note: {row.extraction.message}</p>
+                      {(row.aiSummary || row.strengths?.length || row.improvementAreas?.length) && (
+                        <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
+                          <div className="text-xs font-semibold uppercase tracking-wide text-indigo-700">
+                            AI Candidate Insights
+                          </div>
+                          {row.aiSummary && <p className="mt-2 text-sm text-slate-700">{row.aiSummary}</p>}
+                          {row.strengths?.length > 0 && <div className="mt-3"><BulletList title="Strengths" items={row.strengths} tone="green" /></div>}
+                          {row.improvementAreas?.length > 0 && <div className="mt-3"><BulletList title="Improvement Areas" items={row.improvementAreas} tone="amber" /></div>}
+                          {semantic?.rationale && (
+                            <p className="mt-3 text-xs text-slate-500">Semantic relevance: {semantic.rationale}</p>
+                          )}
+                        </div>
                       )}
+
+                      {row.aiNotice && (
+                        <p className="mt-3 text-xs text-amber-700">AI note: {row.aiNotice}</p>
+                      )}
+
+                      <div className="mt-4 border-t border-slate-100 pt-3">
+                        <div className="text-xs font-semibold text-slate-600">Ranking explanation</div>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {row.explanation || "Score breakdown is not available for this application."}
+                        </p>
+                        {row.extraction?.status && row.extraction.status !== "ok" && (
+                          <p className="mt-1 text-xs text-amber-700">CV note: {row.extraction.message}</p>
+                        )}
+                      </div>
                     </article>
                   );
                 })}

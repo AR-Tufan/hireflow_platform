@@ -10,7 +10,8 @@ import { badRequest, conflict, forbidden, notFound } from '../utils/apiError.js'
 import { sendSuccess } from '../utils/response.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { uploadDir } from '../config/upload.js';
-import { analyzeResumeForRanking } from '../services/candidateRanking.service.js';
+import { resolveApplicantCvFile } from '../services/pdfText.service.js';
+import { analyzeCvProfile } from '../services/aiCvAnalysis.service.js';
 import {
   refreshApplicantRankings,
   syncResumeAnalysis,
@@ -124,16 +125,22 @@ export const uploadResume = asyncHandler(async (req, res) => {
     { new: true, runValidators: true }
   );
 
-  // A new file invalidates any previous extraction. Parse it once and cache
-  // the skills on the profile so request-time ranking never re-reads the PDF.
+  // Keep the denormalised snapshot on existing applications in sync with the
+  // seeker's current CV before the old physical file is deleted below.
+  await Application.updateMany({ applicant: user._id }, { $set: { resumeUrl } });
+
+  // A new file invalidates previous extraction and AI analysis. Parse the PDF
+  // once, run Gemini CV analysis once (when configured), and cache both on the
+  // profile so ranking requests never re-read or re-analyse the same CV.
   const currentResume = user.resume?.toObject?.() || user.resume || {};
-  const { analysis, candidateSkills } = await analyzeResumeForRanking({
-    resume: { ...currentResume, analysis: null, resumeUploadedAt: null },
+  const { analysis, candidateSkills, aiAnalysis, notice } = await analyzeCvProfile({
+    resume: { ...currentResume, analysis: null, aiAnalysis: null, resumeUploadedAt: null },
     resumeUrl,
   });
-  await syncResumeAnalysis(user._id, analysis, candidateSkills);
+  await syncResumeAnalysis(user._id, analysis, candidateSkills, aiAnalysis);
 
   // Existing applications must be re-ranked against the latest CV version.
+  // AI match caches are keyed by CV hash, so unchanged jobs reuse prior results.
   await refreshApplicantRankings(user._id);
 
   // Remove the previous CV only when it was stored by this upload endpoint.
@@ -143,7 +150,11 @@ export const uploadResume = asyncHandler(async (req, res) => {
   }
 
   const refreshed = await User.findById(user._id);
-  return sendSuccess(res, refreshed.resume, 'CV uploaded successfully');
+  return sendSuccess(
+    res,
+    refreshed.resume,
+    notice ? `CV uploaded successfully. ${notice}` : 'CV uploaded successfully'
+  );
 });
 
 export const deleteResume = asyncHandler(async (req, res) => {
@@ -156,11 +167,13 @@ export const deleteResume = asyncHandler(async (req, res) => {
         'resume.resumeFileName': '',
         'resume.resumeUploadedAt': '',
         'resume.analysis': '',
+        'resume.aiAnalysis': '',
       },
     },
     { new: true, runValidators: true }
   );
 
+  await Application.updateMany({ applicant: user._id }, { $set: { resumeUrl: '' } });
   await removeStoredResumeFile(previousUrl);
   await refreshApplicantRankings(user._id);
   return sendSuccess(res, user.resume, 'CV deleted successfully');
@@ -247,12 +260,23 @@ export const getApplicationResumeFile = asyncHandler(async (req, res) => {
     throw forbidden('Not allowed to access this CV');
   }
 
-  const resumeUrl = application.resumeUrl || application.applicant?.resume?.resumeUrl;
-  if (!resumeUrl) throw notFound('No CV uploaded for this application');
+  const resolved = resolveApplicantCvFile({
+    resume: application.applicant?.resume || {},
+    application,
+    applicationId: req.params.id,
+  });
+  if (!resolved.ok) {
+    throw notFound(
+      resolved.hasReference ? 'CV file not found' : 'No CV uploaded for this application'
+    );
+  }
 
-  const resumeFileName =
-    application.applicant?.resume?.resumeFileName || path.basename(resumeUrl);
-  return sendResumeFile(res, resumeUrl, resumeFileName, req.query.download === 'true');
+  return sendResumeFile(
+    res,
+    resolved.resumeUrl,
+    resolved.resumeFileName,
+    req.query.download === 'true'
+  );
 });
 
 export const getUserById = asyncHandler(async (req, res) => {

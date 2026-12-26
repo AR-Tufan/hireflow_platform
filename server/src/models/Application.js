@@ -41,8 +41,32 @@ const rankingSchema = new Schema(
     requiredCount: { type: Number, default: 0 },
     matchedSkills: [{ type: String, trim: true }],
     missingSkills: [{ type: String, trim: true }],
+    preferredSkills: {
+      matched: [{ type: String, trim: true }],
+      missing: [{ type: String, trim: true }],
+      matchedCount: { type: Number, default: 0 },
+      total: { type: Number, default: 0 },
+    },
     breakdown: { type: [rankingBreakdownSchema], default: () => [] },
     explanation: { type: String, trim: true, default: '' },
+    // Cached job-specific Gemini semantic evaluation. Never recomputed on a
+    // ranking page refresh unless the CV or job requirements changed.
+    ai: {
+      status: { type: String, trim: true, default: 'none' },
+      message: { type: String, trim: true, default: '' },
+      model: { type: String, trim: true, default: '' },
+      jobHash: { type: String, default: '' },
+      cvHash: { type: String, default: '' },
+      semanticRelevance: {
+        available: { type: Boolean, default: false },
+        score: { type: Number, min: 0, max: 100, default: 0 },
+        rationale: { type: String, trim: true, default: '' },
+      },
+      summary: { type: String, trim: true, default: '' },
+      strengths: [{ type: String, trim: true }],
+      improvementAreas: [{ type: String, trim: true }],
+      calculatedAt: { type: Date },
+    },
     relevantExperience: {
       available: { type: Boolean, default: false },
       score: { type: Number, default: 0 },

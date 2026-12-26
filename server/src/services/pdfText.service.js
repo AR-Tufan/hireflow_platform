@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
 import { rankingConfig } from '../config/ranking.js';
 import { uploadDir } from '../config/upload.js';
@@ -167,6 +168,76 @@ export function safeResumePath(resumeUrl) {
   return resolved;
 }
 
+function readableResumeFile(resumeUrl) {
+  const filePath = safeResumePath(resumeUrl);
+  if (!filePath) return false;
+  try {
+    return fsSync.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolve the CV file actually stored for an applicant.
+ *
+ * Application.resumeUrl is a denormalised snapshot taken at apply time. When a
+ * seeker uploads a new CV, uploadResume deletes the previous file, so any
+ * application still pointing at the old URL must fall back to the seeker's
+ * current profile CV (the same file served by /api/users/me/resume/file).
+ * Logs contain only sanitized status labels, never CV contents, keys or tokens.
+ */
+export function resolveApplicantCvFile({ resume = {}, application = {}, applicationId = '' } = {}) {
+  const profile = resume?.toObject ? resume.toObject() : resume || {};
+  const app = application?.toObject ? application.toObject() : application || {};
+  const candidates = [
+    { url: profile.resumeUrl, fileName: profile.resumeFileName, source: 'profile' },
+    { url: app.resumeUrl, fileName: '', source: 'application' },
+  ];
+  const checked = new Set();
+  const skipped = [];
+
+  for (const candidate of candidates) {
+    const url = String(candidate.url || '').trim();
+    if (!url || checked.has(url)) continue;
+    checked.add(url);
+
+    if (!safeResumePath(url)) {
+      skipped.push(`${candidate.source}:invalid-url`);
+      continue;
+    }
+    if (!readableResumeFile(url)) {
+      skipped.push(`${candidate.source}:file-missing`);
+      continue;
+    }
+
+    if (skipped.length) {
+      console.warn(
+        `[cv] retrieval fallback application=${applicationId || 'unknown'} skipped=${skipped.join(',')} using=${candidate.source}`
+      );
+    }
+    return {
+      ok: true,
+      resumeUrl: url,
+      resumeFileName: candidate.fileName || path.basename(url),
+      source: candidate.source,
+      skipped,
+    };
+  }
+
+  console.warn(
+    `[cv] retrieval failure application=${applicationId || 'unknown'} reason=${checked.size ? 'stale_or_unreadable_file' : 'no_cv_reference'} checked=${skipped.join(',') || 'none'}`
+  );
+  return {
+    ok: false,
+    resumeUrl: '',
+    resumeFileName: '',
+    source: '',
+    hasReference: checked.size > 0,
+    skipped,
+  };
+}
+
 export async function extractResumePdf(resumeUrl) {
   const filePath = safeResumePath(resumeUrl);
   if (!filePath) return failure('missing', 'No CV file is available for this application.');
@@ -178,7 +249,11 @@ export async function extractResumePdf(resumeUrl) {
     if (error?.code === 'ENOENT') return failure('missing', 'The CV file could not be found.');
     return failure('corrupted', 'The CV file could not be opened.');
   }
-  return extractPdfBuffer(buffer);
+  const result = await extractPdfBuffer(buffer);
+  if (!result.ok) {
+    console.warn(`[cv] PDF extraction failure status=${result.status}`);
+  }
+  return result;
 }
 
 // Backwards-compatible helper used by older code paths.

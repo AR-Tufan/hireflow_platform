@@ -158,6 +158,9 @@ export const apiEndpoints = {
   jobs: (query = '') => api(`/jobs${query}`),
   job: (id) => api(`/jobs/${id}`),
   jobRanking: (id, options = {}) => api(`/jobs/${id}/ranking${options.force ? "?force=true" : ""}`),
+  jobRankingCandidate: (id, candidateId) => api(`/jobs/${id}/ranking/${candidateId}`),
+  refreshJobRanking: (id, options = {}) =>
+    api(`/jobs/${id}/ranking/refresh`, { method: 'POST', body: { ai: Boolean(options.ai) } }),
   apply: (jobId, data) => api(`/applications/apply/${jobId}`, { method: 'POST', body: data }),
   application: (id) => api(`/applications/${id}`),
   shortlistApplication: (id) => api(`/applications/${id}/shortlist`, { method: 'PATCH' }),

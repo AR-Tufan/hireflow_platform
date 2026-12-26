@@ -7,13 +7,13 @@ const numeric = (value, fallback) => {
 
 export const rankingConfig = {
   weights: {
-    // The default weights intentionally match the documented 70/20/10 split.
-    skills: numeric(process.env.RANKING_WEIGHT_SKILLS, 70),
+    // Transparent hybrid scoring: deterministic evidence-based components
+    // account for 90%, while Gemini semantic relevance contributes up to 10%.
+    skills: numeric(process.env.RANKING_WEIGHT_SKILLS, 50),
     experience: numeric(process.env.RANKING_WEIGHT_EXPERIENCE, 20),
+    education: numeric(process.env.RANKING_WEIGHT_EDUCATION, 10),
     projects: numeric(process.env.RANKING_WEIGHT_PROJECTS, 10),
-    // Education is optional. Set RANKING_WEIGHT_EDUCATION (for example 5) to
-    // include it; when it is 0 the three default components are renormalised.
-    education: numeric(process.env.RANKING_WEIGHT_EDUCATION, 0),
+    semantic: numeric(process.env.RANKING_WEIGHT_SEMANTIC, 10),
   },
   // A CV with fewer meaningful characters than this is treated as scanned or
   // unreadable instead of being silently scored as "no skills".

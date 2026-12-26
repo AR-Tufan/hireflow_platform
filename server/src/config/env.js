@@ -12,4 +12,7 @@ export const env = {
     .split(',')
     .map((url) => url.trim())
     .filter(Boolean),
+  // Backend-only Gemini credentials. Never send these to the client.
+  geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
+  geminiModel: (process.env.GEMINI_MODEL || '').trim() || 'gemini-3.5-flash-lite',
 };

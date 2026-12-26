@@ -25,15 +25,18 @@ export const confirmPasswordRule = (field = 'confirmPassword', target = 'passwor
 export const objectIdParam = (name = 'id') =>
   param(name).isMongoId().withMessage(`Invalid ${name}`);
 
-export const parseSkills = body('skills')
+const sanitizeSkillList = (value) => {
+  if (Array.isArray(value)) return value.filter(Boolean).map((s) => String(s).trim()).filter(Boolean);
+  if (typeof value === 'string') {
+    return value
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return [];
+};
+
+export const parseSkills = body('skills').optional().customSanitizer(sanitizeSkillList);
+export const parsePreferredSkills = body('preferredSkills')
   .optional()
-  .customSanitizer((value) => {
-    if (Array.isArray(value)) return value.filter(Boolean).map((s) => String(s).trim());
-    if (typeof value === 'string') {
-      return value
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-    }
-    return [];
-  });
+  .customSanitizer(sanitizeSkillList);

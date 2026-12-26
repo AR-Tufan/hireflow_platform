@@ -7,11 +7,24 @@ import { badRequest, forbidden, notFound } from '../utils/apiError.js';
 import { sendSuccess } from '../utils/response.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { getPagination, buildMeta, parseBoolean, parseCsv } from '../utils/query.js';
-import { refreshJobRankings } from '../services/rankingPersistence.service.js';
+import {
+  rankingAiNotice,
+  refreshJobRankings,
+} from '../services/rankingPersistence.service.js';
+import { getGeminiRuntimeStatus } from '../services/gemini.service.js';
+import { resolveApplicantCvFile } from '../services/pdfText.service.js';
 
 function canManageJob(req, job) {
   return req.user.role === 'admin' || String(job.postedBy) === String(req.user._id);
 }
+
+const parseList = (value) =>
+  Array.isArray(value)
+    ? value
+    : String(value || '')
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
 
 // Keep the currency marker on salary values. Existing values that already use
 // Tk/BDT or ৳ are preserved; a bare amount gets the default ৳ prefix.
@@ -126,12 +139,8 @@ export const createJob = asyncHandler(async (req, res) => {
   const company = await Company.findById(companyId);
   if (!company) throw notFound('Company not found');
 
-  const skills = Array.isArray(req.body.skills)
-    ? req.body.skills
-    : String(req.body.skills || '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
+  const skills = parseList(req.body.skills);
+  const preferredSkills = parseList(req.body.preferredSkills);
 
   const job = await Job.create({
     title: req.body.title,
@@ -144,6 +153,7 @@ export const createJob = asyncHandler(async (req, res) => {
     location: req.body.location || company.location,
     salary: normalizeSalary(req.body.salary || req.body.salaryRange || ''),
     skills,
+    preferredSkills,
     description: req.body.description || '',
     responsibilities: parseCsv(req.body.responsibilities),
     requirements: Array.isArray(req.body.requirements)
@@ -172,6 +182,7 @@ export const updateJob = asyncHandler(async (req, res) => {
     'location',
     'salary',
     'skills',
+    'preferredSkills',
     'description',
     'responsibilities',
     'requirements',
@@ -183,7 +194,9 @@ export const updateJob = asyncHandler(async (req, res) => {
     // Employers cannot publish/feature a job directly through an edit.
     if (isEmployer && (field === 'status' || field === 'featured')) return;
     if (req.body[field] !== undefined) {
-      job[field] = field === 'salary' ? normalizeSalary(req.body[field]) : req.body[field];
+      if (field === 'salary') job[field] = normalizeSalary(req.body[field]);
+      else if (field === 'skills' || field === 'preferredSkills') job[field] = parseList(req.body[field]);
+      else job[field] = req.body[field];
     }
   });
   if (req.body.salaryRange !== undefined) {
@@ -286,57 +299,128 @@ export const getJobApplicants = asyncHandler(async (req, res) => {
   return sendSuccess(res, applications, 'Applicants retrieved', 200, buildMeta(total, page, limit));
 });
 
+function serializeRankedApplication(application, index) {
+  const applicant = application.applicant?.toObject?.() || application.applicant || {};
+  const resume = applicant.resume || {};
+  const aiAnalysis = resume.aiAnalysis || {};
+  const ranking = application.ranking || {};
+  const ai = ranking.ai || {};
+  const resolvedCv = resolveApplicantCvFile({
+    resume,
+    application,
+    applicationId: String(application._id || ''),
+  });
+  // Keep the secure endpoint when a CV is referenced even if its file is
+  // missing, so the UI can surface the specific retrieval error.
+  const hasCv = resolvedCv.ok || resolvedCv.hasReference;
+
+  return {
+    rank: index + 1,
+    applicationId: application._id,
+    candidateId: applicant._id || application.applicant,
+    status: application.status,
+    appliedAt: application.createdAt,
+    candidate: applicant.name || 'Candidate',
+    email: applicant.email || '',
+    phone: applicant.phone || '',
+    location: applicant.location || '',
+    avatar: applicant.avatar || '',
+    profile: {
+      headline: resume.headline || '',
+      summary: ai.summary || aiAnalysis.summary || resume.summary || '',
+      skills: [...new Set([...(resume.skills || []), ...(aiAnalysis.skills || [])])],
+      experience: resume.experience || aiAnalysis.experience || [],
+      education: resume.education || aiAnalysis.education || [],
+      projects: resume.projects || aiAnalysis.projects || [],
+      certifications: resume.certifications || aiAnalysis.certifications || [],
+      achievements: aiAnalysis.achievements || [],
+      yearsOfExperience: aiAnalysis.yearsOfExperience ?? null,
+      skillCategories: {
+        programmingLanguages: aiAnalysis.programmingLanguages || [],
+        frameworks: aiAnalysis.frameworks || [],
+        databases: aiAnalysis.databases || [],
+        tools: aiAnalysis.tools || [],
+      },
+    },
+    matchScore: application.matchScore ?? ranking.overall ?? 0,
+    skillMatch: ranking.skillMatch ?? 0,
+    matchedSkills: ranking.matchedSkills || application.matchedSkills || [],
+    missingSkills: ranking.missingSkills || application.missingSkills || [],
+    preferredSkillsMatched: ranking.preferredSkills?.matched || [],
+    missingPreferredSkills: ranking.preferredSkills?.missing || [],
+    matchedCount: ranking.matchedCount ?? 0,
+    requiredCount: ranking.requiredCount ?? 0,
+    relevantExperience: ranking.relevantExperience || null,
+    relevantProjects: ranking.relevantProjects || null,
+    educationRelevance: ranking.educationRelevance || null,
+    breakdown: ranking.breakdown || [],
+    explanation: ranking.explanation || '',
+    aiSummary: ai.summary || '',
+    strengths: ai.strengths || [],
+    improvementAreas: ai.improvementAreas || [],
+    semanticRelevance: ai.semanticRelevance || null,
+    aiStatus: ai.status || 'none',
+    aiNotice: ai.status && ai.status !== 'ok' ? ai.message : '',
+    extraction: ranking.extraction || null,
+    calculatedAt: ranking.calculatedAt || null,
+    aiCalculatedAt: ai.calculatedAt || null,
+    hasCv,
+    // The file itself is only reachable through the authorised CV endpoint.
+    cvEndpoint: hasCv ? `/api/users/applications/${application._id}/resume` : '',
+  };
+}
+
+function aiMeta() {
+  return { ai: getGeminiRuntimeStatus(), notice: rankingAiNotice() };
+}
+
 export const getJobRanking = asyncHandler(async (req, res) => {
   const job = await Job.findById(req.params.id);
   if (!job) throw notFound('Job not found');
   if (!canManageJob(req, job)) throw forbidden('Not allowed to view this ranking');
 
   // Only applications for this job are loaded. Scores are recalculated when
-  // requirements or the CV changed; unchanged CVs use persisted extraction.
+  // requirements or the CV changed; cached CV/AI analysis avoids repeat calls.
   const applications = await refreshJobRankings(job, { force: req.query.force === 'true' });
+  return sendSuccess(
+    res,
+    applications.map(serializeRankedApplication),
+    'Candidate ranking',
+    200,
+    aiMeta()
+  );
+});
 
-  const ranked = applications.map((application, index) => {
-    const applicant = application.applicant?.toObject?.() || application.applicant || {};
-    const resume = applicant.resume || {};
-    const ranking = application.ranking || {};
-    const hasCv = Boolean(application.resumeUrl || resume.resumeUrl);
+export const getJobRankingForCandidate = asyncHandler(async (req, res) => {
+  const job = await Job.findById(req.params.id);
+  if (!job) throw notFound('Job not found');
+  if (!canManageJob(req, job)) throw forbidden('Not allowed to view this ranking');
 
-    return {
-      rank: index + 1,
-      applicationId: application._id,
-      status: application.status,
-      appliedAt: application.createdAt,
-      candidate: applicant.name || 'Candidate',
-      email: applicant.email || '',
-      phone: applicant.phone || '',
-      location: applicant.location || '',
-      avatar: applicant.avatar || '',
-      profile: {
-        headline: resume.headline || '',
-        summary: resume.summary || '',
-        skills: resume.skills || [],
-        experience: resume.experience || [],
-        education: resume.education || [],
-        projects: resume.projects || [],
-      },
-      matchScore: application.matchScore ?? ranking.overall ?? 0,
-      skillMatch: ranking.skillMatch ?? 0,
-      matchedSkills: ranking.matchedSkills || application.matchedSkills || [],
-      missingSkills: ranking.missingSkills || application.missingSkills || [],
-      matchedCount: ranking.matchedCount ?? 0,
-      requiredCount: ranking.requiredCount ?? 0,
-      relevantExperience: ranking.relevantExperience || null,
-      relevantProjects: ranking.relevantProjects || null,
-      educationRelevance: ranking.educationRelevance || null,
-      breakdown: ranking.breakdown || [],
-      explanation: ranking.explanation || '',
-      extraction: ranking.extraction || null,
-      calculatedAt: ranking.calculatedAt || null,
-      hasCv,
-      // The file itself is only reachable through the authorised CV endpoint.
-      cvEndpoint: hasCv ? `/api/users/applications/${application._id}/resume` : '',
-    };
-  });
+  const applications = await refreshJobRankings(job);
+  const id = String(req.params.candidateId);
+  const index = applications.findIndex(
+    (application) =>
+      String(application._id) === id || String(application.applicant?._id || application.applicant) === id
+  );
+  if (index === -1) throw notFound('Candidate ranking not found for this job');
 
-  return sendSuccess(res, ranked, 'Candidate ranking');
+  return sendSuccess(res, serializeRankedApplication(applications[index], index), 'Candidate ranking', 200, aiMeta());
+});
+
+export const refreshJobRanking = asyncHandler(async (req, res) => {
+  const job = await Job.findById(req.params.id);
+  if (!job) throw notFound('Job not found');
+  if (!canManageJob(req, job)) throw forbidden('Not allowed to refresh this ranking');
+
+  // Force recalculation of local scores; AI is only regenerated when explicitly
+  // requested with { ai: true } and still respects throttling/quota caches.
+  const forceAi = req.body?.ai === true || req.query?.ai === 'true';
+  const applications = await refreshJobRankings(job, { force: true, forceAi });
+  return sendSuccess(
+    res,
+    applications.map(serializeRankedApplication),
+    forceAi ? 'Ranking refreshed with AI analysis' : 'Ranking recalculated',
+    200,
+    aiMeta()
+  );
 });

@@ -9,11 +9,11 @@ import {
   skillPattern,
 } from './skillTaxonomy.js';
 import { extractSkillsFromText } from './skillExtraction.service.js';
-import { extractResumePdf } from './pdfText.service.js';
+import { extractResumePdf, resolveApplicantCvFile } from './pdfText.service.js';
 
-// Bump when the extraction/normalisation logic changes so cached rankings are
-// recalculated even when the job requirements and CV are unchanged.
-export const RANKING_ENGINE_VERSION = 3;
+// Bump when the extraction/normalisation/scoring logic changes so cached
+// rankings are recalculated even when the job requirements and CV are unchanged.
+export const RANKING_ENGINE_VERSION = 4;
 
 const plain = (value) => (value?.toObject ? value.toObject() : value) || {};
 
@@ -133,7 +133,7 @@ export function scoreRelevance(entries, skillKeys = []) {
 
 function jobContextKeys(job) {
   const keys = [];
-  for (const skill of uniqueByCanonical(job?.skills || [])) {
+  for (const skill of uniqueByCanonical([...(job?.skills || []), ...(job?.preferredSkills || [])])) {
     for (const key of [skill.key, ...componentsOf(skill.key), ...parentsOf(skill.key)]) {
       if (!keys.includes(key)) keys.push(key);
     }
@@ -150,16 +150,33 @@ function jobContextKeys(job) {
 /**
  * Weighted ranking of one candidate for one job.
  * Missing components are dropped and the remaining weights are renormalised.
+ * Gemini only supplies the semantic relevance component; all numerical scores
+ * are computed here so results remain transparent and reproducible.
  */
-export function rankApplication({ job = {}, candidateSkills = [], profile = {}, analysis = null }) {
+export function rankApplication({
+  job = {},
+  candidateSkills = [],
+  profile = {},
+  analysis = null,
+  aiMatch = null,
+}) {
   const skillMatch = calculateSkillMatch(job?.skills || [], candidateSkills);
+  const preferredMatch = calculateSkillMatch(job?.preferredSkills || [], candidateSkills);
   const contextKeys = jobContextKeys(job);
 
   const experience = scoreRelevance(plain(profile).experience, contextKeys);
   const projects = scoreRelevance(plain(profile).projects, contextKeys);
   const education = scoreRelevance(plain(profile).education, contextKeys);
+  const semanticScore = Number(
+    aiMatch?.semanticRelevanceScore ?? aiMatch?.semanticRelevance?.score
+  );
+  const semanticAvailable =
+    aiMatch?.status === 'ok' &&
+    Number.isFinite(semanticScore) &&
+    semanticScore >= 0 &&
+    semanticScore <= 100;
 
-  const weights = activeWeightEntries();
+  activeWeightEntries();
   const definitions = [
     {
       key: 'skills',
@@ -182,16 +199,6 @@ export function rankApplication({ job = {}, candidateSkills = [], profile = {}, 
         : 'No experience information available; this component is excluded',
     },
     {
-      key: 'projects',
-      label: 'Relevant projects',
-      score: projects.score,
-      weight: rankingConfig.weights.projects,
-      available: projects.available,
-      reason: projects.available
-        ? `${projects.relevantCount} of ${projects.total} projects mention job-relevant skills`
-        : 'No project information available; this component is excluded',
-    },
-    {
       key: 'education',
       label: 'Relevant education',
       score: education.score,
@@ -203,6 +210,26 @@ export function rankApplication({ job = {}, candidateSkills = [], profile = {}, 
           : education.available
             ? `${education.relevantCount} of ${education.total} education entries mention job-relevant skills`
             : 'No education information available; this component is excluded',
+    },
+    {
+      key: 'projects',
+      label: 'Relevant projects',
+      score: projects.score,
+      weight: rankingConfig.weights.projects,
+      available: projects.available,
+      reason: projects.available
+        ? `${projects.relevantCount} of ${projects.total} projects mention job-relevant skills`
+        : 'No project information available; this component is excluded',
+    },
+    {
+      key: 'semantic',
+      label: 'Semantic relevance (AI)',
+      score: semanticAvailable ? Math.round(semanticScore) : null,
+      weight: rankingConfig.weights.semantic,
+      available: semanticAvailable && rankingConfig.weights.semantic > 0,
+      reason: semanticAvailable
+        ? aiMatch.semanticRationale || 'Gemini semantic relevance assessment'
+        : 'AI semantic relevance unavailable; this component is excluded and weights are renormalised',
     },
   ];
 
@@ -237,6 +264,7 @@ export function rankApplication({ job = {}, candidateSkills = [], profile = {}, 
   return {
     overall,
     skillMatch,
+    preferredMatch,
     matchedSkills: skillMatch.matchedSkills,
     missingSkills: skillMatch.missingSkills,
     breakdown,
@@ -262,7 +290,10 @@ export function jobSkillsHash(job = {}) {
   const payload = JSON.stringify({
     version: RANKING_ENGINE_VERSION,
     skills: (job.skills || []).map((skill) => String(skill).trim()),
+    preferredSkills: (job.preferredSkills || []).map((skill) => String(skill).trim()),
     title: job.title || '',
+    description: job.description || '',
+    requirements: Array.isArray(job.requirements) ? job.requirements : [],
   });
   return createHash('sha256').update(payload).digest('hex');
 }
@@ -292,12 +323,14 @@ function isFreshAnalysis(analysis, resume) {
  */
 export async function analyzeResumeForRanking({ resume = {}, resumeUrl = '', extractedAnalysis = null }) {
   const resumeData = plain(resume);
-  const url = resumeUrl || resumeData.resumeUrl || '';
+  // Prefer the applicant's currently stored CV over a possibly stale
+  // application snapshot (see resolveApplicantCvFile).
+  const url = resolveApplicantCvFile({ resume: resumeData, application: { resumeUrl } }).resumeUrl;
   const cached = extractedAnalysis || resumeData.analysis;
 
   if (isFreshAnalysis(cached, resumeData)) {
     const candidateSkills = mergeSkills(resumeData.skills, cached.skills);
-    return { analysis: cached, candidateSkills, extractedNow: false };
+    return { analysis: cached, candidateSkills, extractedNow: false, text: '' };
   }
 
   const extraction = await extractResumePdf(url);
@@ -335,6 +368,7 @@ export async function analyzeResumeForRanking({ resume = {}, resumeUrl = '', ext
     analysis,
     candidateSkills: mergeSkills(resumeData.skills, analysis.skills),
     extractedNow: true,
+    text: extraction.ok ? extraction.text : '',
   };
 }
 
@@ -373,7 +407,7 @@ export function compareRankedApplications(a, b) {
   return String(a?._id || '').localeCompare(String(b?._id || ''));
 }
 
-export function serializeRanking(result, hash, analysis) {
+export function serializeRanking(result, hash, analysis, aiResult = null) {
   return {
     overall: result.overall,
     skillMatch: result.skillMatch.score,
@@ -381,6 +415,12 @@ export function serializeRanking(result, hash, analysis) {
     requiredCount: result.skillMatch.requiredCount,
     matchedSkills: result.matchedSkills,
     missingSkills: result.missingSkills,
+    preferredSkills: {
+      matched: result.preferredMatch?.matchedSkills || [],
+      missing: result.preferredMatch?.missingSkills || [],
+      matchedCount: result.preferredMatch?.matchedCount || 0,
+      total: result.preferredMatch?.requiredCount || 0,
+    },
     breakdown: result.breakdown,
     explanation: result.explanation,
     relevantExperience: result.relevantExperience
@@ -397,6 +437,20 @@ export function serializeRanking(result, hash, analysis) {
       message: analysis?.message || 'No CV was provided for this application.',
       pageCount: analysis?.pageCount || 0,
     },
+    ai: aiResult
+      ? {
+          status: aiResult.status,
+          message: aiResult.message || '',
+          model: aiResult.model || '',
+          jobHash: aiResult.jobHash || '',
+          cvHash: aiResult.cvHash || '',
+          semanticRelevance: aiResult.semanticRelevance || { available: false, score: 0, rationale: '' },
+          summary: aiResult.summary || '',
+          strengths: aiResult.strengths || [],
+          improvementAreas: aiResult.improvementAreas || [],
+          calculatedAt: aiResult.calculatedAt || new Date(),
+        }
+      : null,
     jobSkillsHash: hash,
     calculatedAt: result.calculatedAt,
   };

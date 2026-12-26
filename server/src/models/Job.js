@@ -39,6 +39,7 @@ const jobSchema = new Schema(
     salaryMin: { type: Number, default: undefined },
     salaryMax: { type: Number, default: undefined },
     skills: [{ type: String, trim: true }],
+    preferredSkills: [{ type: String, trim: true }],
     description: { type: String, trim: true, default: '' },
     responsibilities: [{ type: String, trim: true }],
     requirements: [{ type: String, trim: true }],

@@ -46,7 +46,9 @@ export const applyToJob = asyncHandler(async (req, res) => {
   }
 
   const seeker = await User.findById(req.user._id);
-  const resumeUrl = req.body.resumeUrl || seeker.resume?.resumeUrl || '';
+  // The profile CV is authoritative; never accept an arbitrary resumeUrl from
+  // the request body (it could reference another applicant's uploaded file).
+  const resumeUrl = seeker.resume?.resumeUrl || '';
   const seekerResume = seeker.resume?.toObject?.() || seeker.resume || {};
 
   // Extract once, persist the result on the seeker profile, then rank against

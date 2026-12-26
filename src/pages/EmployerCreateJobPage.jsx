@@ -17,6 +17,7 @@ const emptyForm = {
   location: "Dhaka, Bangladesh",
   salary: "৳ ",
   skills: "",
+  preferredSkills: "",
   description: "",
   applicationDeadline: "",
 };
@@ -62,6 +63,7 @@ export default function EmployerCreateJobPage() {
       location: job.location || "",
       salary: job.salary || "৳ ",
       skills: (job.skills || []).join(", "),
+      preferredSkills: (job.preferredSkills || []).join(", "),
       description: job.description || "",
       applicationDeadline: job.applicationDeadline ? String(job.applicationDeadline).slice(0, 10) : "",
     });
@@ -80,6 +82,7 @@ export default function EmployerCreateJobPage() {
         ...form,
         salary: normalizeSalary(form.salary),
         skills: form.skills.split(",").map((item) => item.trim()).filter(Boolean),
+        preferredSkills: form.preferredSkills.split(",").map((item) => item.trim()).filter(Boolean),
       };
       if (!payload.applicationDeadline) delete payload.applicationDeadline;
 
@@ -173,6 +176,9 @@ export default function EmployerCreateJobPage() {
 
               <Field label="Required Skills (Comma separated)" name="skills">
                 <input id="skills" name="skills" onChange={update} placeholder="e.g. React.js, Node.js, MongoDB" type="text" value={form.skills} />
+              </Field>
+              <Field label="Preferred Skills (Optional, Comma separated)" name="preferredSkills">
+                <input id="preferredSkills" name="preferredSkills" onChange={update} placeholder="e.g. TypeScript, Docker, AWS" type="text" value={form.preferredSkills} />
               </Field>
               <Field label="Job Description & Requirements" name="description">
                 <textarea id="description" name="description" onChange={update} placeholder="Write job details here..." rows={6} value={form.description} />

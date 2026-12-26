@@ -69,7 +69,32 @@ describe('job requirement matching', () => {
 describe('weighted candidate ranking', () => {
   const job = { title: 'MERN Developer', skills: ['JavaScript', 'React.js', 'Node.js', 'MongoDB'] };
 
-  it('uses 70/20/10 weights when all components are available', () => {
+  it('uses configurable 50/20/10/10 weights plus 10% AI semantic relevance when available', () => {
+    const result = rankApplication({
+      job,
+      candidateSkills: ['JavaScript', 'React.js', 'Node.js', 'MongoDB'],
+      profile: {
+        experience: [{ role: 'Developer', description: 'Built React and Node.js services' }],
+        education: [{ degree: 'BSc', field: 'Computer Science', school: 'Dhaka University' }],
+        projects: [{ name: 'Store', description: 'Built with MongoDB' }],
+      },
+      aiMatch: {
+        status: 'ok',
+        semanticRelevanceScore: 80,
+        semanticRationale: 'Strong full-stack web experience',
+      },
+    });
+    assert.equal(result.overall, 88);
+    const byKey = Object.fromEntries(result.breakdown.map((item) => [item.key, item]));
+    assert.equal(byKey.skills.contribution, 50);
+    assert.equal(byKey.experience.contribution, 20);
+    assert.equal(byKey.education.contribution, 0);
+    assert.equal(byKey.projects.contribution, 10);
+    assert.equal(byKey.semantic.contribution, 8);
+    assert.match(result.explanation, /Overall score: 88%/);
+  });
+
+  it('renormalises the 50/20/10/10 components when AI semantic relevance is unavailable', () => {
     const result = rankApplication({
       job,
       candidateSkills: ['JavaScript', 'React.js', 'Node.js', 'MongoDB'],
@@ -80,9 +105,10 @@ describe('weighted candidate ranking', () => {
     });
     assert.equal(result.overall, 100);
     const byKey = Object.fromEntries(result.breakdown.map((item) => [item.key, item]));
-    assert.equal(byKey.skills.contribution, 70);
-    assert.equal(byKey.experience.contribution, 20);
-    assert.equal(byKey.projects.contribution, 10);
+    assert.equal(byKey.skills.contribution, 62.5);
+    assert.equal(byKey.experience.contribution, 25);
+    assert.equal(byKey.projects.contribution, 12.5);
+    assert.equal(byKey.semantic, undefined);
     assert.match(result.explanation, /Overall score: 100%/);
   });
 

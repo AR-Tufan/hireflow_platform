@@ -72,9 +72,11 @@ Employer profile fields: `name`/`companyName`, `website`, `about`/`aboutCompany`
 | PATCH | `/jobs/:id/status` | owner/admin | `Active`/`Closed`/`Draft`/`Flagged` |
 | PATCH | `/jobs/:id/flag` | admin | Flag for moderation |
 | GET | `/jobs/:id/applicants` | owner/admin | Applicants with match score |
-| GET | `/jobs/:id/ranking` | owner/admin | Candidates ranked by match score |
+| GET | `/jobs/:id/ranking` | owner/admin | Candidates ranked by match score (cached; `?force=true` recalculates local scores) |
+| GET | `/jobs/:id/ranking/:candidateId` | owner/admin | Ranking breakdown for one candidate/application |
+| POST | `/jobs/:id/ranking/refresh` | owner/admin | Recalculate local scores (`{ ai: true }` also regenerates Gemini insights) |
 
-Create-job fields (matching the UI): `title`, `category`, `jobType`, `location`, `salary` (or `salaryRange`), `skills` (array or comma string), `description`, `responsibilities`, `requirements`, `applicationDeadline`, `status`.
+Create-job fields (matching the UI): `title`, `category`, `jobType`, `location`, `salary` (or `salaryRange`), `skills` (array or comma string), `preferredSkills` (array or comma string), `description`, `responsibilities`, `requirements`, `applicationDeadline`, `status`.
 
 ### Applications (`/applications`)
 | Method | Path | Access | Description |
@@ -118,7 +120,53 @@ Password for all: `password123`
 | employer (pending verification) | karim@abc.com |
 | employer | hr@google.test |
 
+## AI-powered candidate ranking (Google Gemini Free Tier)
+
+### Key setup (backend only)
+
+1. Create a free API key at [Google AI Studio](https://aistudio.google.com/apikey).
+2. Add it to `server/.env` (never to frontend `.env` files or source code):
+
+```env
+GEMINI_API_KEY=your_api_key
+GEMINI_MODEL=gemini-3.5-flash-lite
+```
+
+`gemini-3.5-flash-lite` is a currently supported stable model with Free Tier access and structured-output support. The backend uses `@google/genai`; if `GEMINI_MODEL` is retired, the service discovers a currently supported Flash model through `models.list` and retries. If no key is configured, ranking continues with local evidence-based scoring and no Gemini calls are made.
+
+Optional cost controls (defaults shown):
+
+```env
+GEMINI_TIMEOUT_MS=20000
+GEMINI_MAX_CALLS_PER_MINUTE=8
+GEMINI_MAX_CALLS_PER_DAY=100
+GEMINI_QUOTA_COOLDOWN_MS=600000
+GEMINI_MAX_CV_CHARS=18000
+```
+
+### Architecture
+
+- **PDF extraction** (`pdfText.service.js`): extracts selectable text from the stored PDF; scanned, empty, corrupt and password-protected PDFs produce an explicit status/message instead of a fabricated score.
+- **CV analysis** (`gemini.service.js`, `aiCvAnalysis.service.js`): sends extracted CV text to Gemini once per unique CV text hash using strict `responseSchema` JSON (`skills`, `programmingLanguages`, `frameworks`, `databases`, `tools`, `yearsOfExperience`, `experience`, `education`, `projects`, `certifications`, `achievements`, `summary`). Prompts treat CV/job text as untrusted data; hallucinated skills are rejected against the existing skill taxonomy and CV text. The result is cached on `User.resume.aiAnalysis` and reused across every job.
+- **Job-specific evaluation** (`aiMatching.service.js`): Gemini assesses semantic relevance (0–100 or `null`), rationale, relevant experience/projects, preferred skills, summary, strengths and improvement areas. Cached on `Application.ranking.ai` keyed by `(jobHash, cvHash, AI_ANALYSIS_VERSION)`; refreshing the ranking page does not call Gemini.
+- **Transparent scoring** (`candidateRanking.service.js`, `config/ranking.js`): the backend computes the final percentage from verified evidence: required skills 50%, relevant experience 20%, education 10%, projects 10%, AI semantic relevance 10% (all configurable via `RANKING_WEIGHT_*`). Unavailable components are dropped and remaining weights are renormalised. Skills are normalised through `skillTaxonomy.js` (`React=React.js`, `Node=Node.js`, `JS=JavaScript`, `Mongo=MongoDB`, `Express=Express.js`) and deduplicated. The response includes `breakdown` and `explanation` so every score is reproducible.
+
+### Database changes
+
+- `User.resume.aiAnalysis`: cached Gemini CV profile, keyed by CV text hash + `AI_ANALYSIS_VERSION`.
+- `Job.preferredSkills`: optional preferred skills array.
+- `Application.ranking.preferredSkills` and `Application.ranking.ai`: cached preferred-skill match and job-specific Gemini evaluation.
+- `Application.ranking.jobSkillsHash` includes preferred skills, title, description and requirements so changed job criteria invalidate cached rankings.
+
+### Security, fairness and fallback
+
+- Ranking endpoints require authentication and job ownership (`protect` + `canManageJob`); invalid IDs return 400, unknown jobs 404.
+- Private CVs are only served via `/api/users/applications/:id/resume` with ownership checks; ranking responses expose only that API path, never a raw `/uploads/` URL or the Gemini key.
+- Gemini requests are throttled per minute/day with a quota cooldown, timeout and retry/backoff. Quota, rate limit, model, configuration, invalid JSON and network errors degrade gracefully to cached/local scoring with a clear user-facing notice; a valid cached AI evaluation is never discarded on a failed refresh.
+- Scoring uses job-related qualifications only (skills, experience, education, projects, semantic relevance). It never considers protected characteristics (gender, age, religion, race/ethnicity, marital status, disability, photo/appearance) and never automatically rejects a candidate.
+
 ## Notes
 
 - Employer accounts start with `verificationStatus: pending`; an admin can verify them through `/admin/employers/:id/verify`.
-- Uploaded CV PDFs are stored in `server/uploads/` (served at `/uploads/<file>`); the saved path and file metadata live in the user's `resume` subdocument.
+- Uploaded CV PDFs are stored in `server/uploads/`; private applicant CVs are served only through the authorised `/api/users/applications/:id/resume` endpoint (do not expose raw `/uploads/` links in employer APIs).
+- Run `npm test` in `server/` to execute the full suite; all Gemini tests use a mocked client and consume no live API quota.

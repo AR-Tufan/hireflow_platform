@@ -32,6 +32,7 @@ const itemSchema = new Schema(
     year: { type: String, trim: true },
     description: { type: String, trim: true },
     link: { type: String, trim: true },
+    skills: [{ type: String, trim: true }],
   },
   { _id: true }
 );
@@ -52,6 +53,32 @@ const resumeAnalysisSchema = new Schema(
   { _id: false }
 );
 
+// Gemini-extracted CV profile. Cached per CV text hash so a CV is analysed once
+// and the same profile is reused across every job the candidate applies to.
+const aiAnalysisSchema = new Schema(
+  {
+    version: { type: Number, default: 0 },
+    model: { type: String, trim: true, default: '' },
+    status: { type: String, default: 'none' },
+    message: { type: String, trim: true, default: '' },
+    textHash: { type: String, default: '' },
+    skills: [{ type: String, trim: true }],
+    programmingLanguages: [{ type: String, trim: true }],
+    frameworks: [{ type: String, trim: true }],
+    databases: [{ type: String, trim: true }],
+    tools: [{ type: String, trim: true }],
+    yearsOfExperience: { type: Number, default: null, min: 0, max: 60 },
+    experience: { type: [experienceSchema], default: () => [] },
+    education: { type: [educationSchema], default: () => [] },
+    projects: { type: [itemSchema], default: () => [] },
+    certifications: { type: [itemSchema], default: () => [] },
+    achievements: [{ type: String, trim: true }],
+    summary: { type: String, trim: true, default: '' },
+    analyzedAt: { type: Date },
+  },
+  { _id: false }
+);
+
 const resumeSchema = new Schema(
   {
     headline: { type: String, trim: true },
@@ -66,6 +93,8 @@ const resumeSchema = new Schema(
     resumeUploadedAt: { type: Date },
     // Persisted PDF extraction so rankings never re-parse an unchanged CV.
     analysis: { type: resumeAnalysisSchema, default: () => ({}) },
+    // Persisted Gemini CV analysis, cached by CV text hash.
+    aiAnalysis: { type: aiAnalysisSchema, default: () => ({}) },
   },
   { _id: false }
 );

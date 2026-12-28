@@ -17,6 +17,7 @@ const sidebarLinks = {
     ["Candidate Ranking", "/employer-ranking"],
     ["Interviews", "/employer-interviews"],
     ["Notifications", "/employer-notifications"],
+    ["Premium Subscription", "/subscription"],
   ],
   seeker: [
     ["Dashboard", "/seeker-dashboard"],
@@ -26,6 +27,7 @@ const sidebarLinks = {
     ["Saved Jobs", "/seeker-saved-jobs"],
     ["Notifications", "/seeker-notifications"],
     ["Settings", "/seeker-settings"],
+    ["Premium Subscription", "/subscription"],
   ],
 };
 

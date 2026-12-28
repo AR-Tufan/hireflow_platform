@@ -10,9 +10,15 @@ import { getPagination, buildMeta, parseBoolean, parseCsv } from '../utils/query
 import {
   rankingAiNotice,
   refreshJobRankings,
+  refreshJobRankingsWithMeta,
 } from '../services/rankingPersistence.service.js';
+import { jobSkillsHash } from '../services/candidateRanking.service.js';
 import { getGeminiRuntimeStatus } from '../services/gemini.service.js';
 import { resolveApplicantCvFile } from '../services/pdfText.service.js';
+import { resolveAccess } from '../services/accessControl.service.js';
+import { debitCredits } from '../services/credit.service.js';
+import { shouldDeductAiCredits } from '../services/accessControl.service.js';
+import { DEFAULT_PLANS } from '../config/subscription.js';
 
 function canManageJob(req, job) {
   return req.user.role === 'admin' || String(job.postedBy) === String(req.user._id);
@@ -127,6 +133,20 @@ export const createJob = asyncHandler(async (req, res) => {
   if (req.user.role === 'seeker') throw forbidden('Job seekers cannot post jobs');
   if (req.user.role === 'employer' && req.user.verificationStatus === 'pending') {
     throw forbidden('Your employer account is pending verification');
+  }
+
+  if (req.user.role === 'employer') {
+    const access = await resolveAccess(req.user);
+    const plan =
+      access.plan ||
+      DEFAULT_PLANS.find((item) => item.slug === 'employer-free' && item.targetRole === 'employer');
+    const limit = Number(plan?.limits?.maxActiveJobs);
+    if (Number.isInteger(limit) && limit >= 0) {
+      const activeCount = await Job.countDocuments({ postedBy: req.user._id, status: 'Active' });
+      if (activeCount >= limit) {
+        throw forbidden(`Active job limit reached (${limit}). Upgrade your plan to publish more jobs.`);
+      }
+    }
   }
 
   let companyId = req.body.company || req.user.company;
@@ -381,7 +401,10 @@ export const getJobRanking = asyncHandler(async (req, res) => {
 
   // Only applications for this job are loaded. Scores are recalculated when
   // requirements or the CV changed; cached CV/AI analysis avoids repeat calls.
-  const applications = await refreshJobRankings(job, { force: req.query.force === 'true' });
+  const applications = await refreshJobRankings(job, {
+    force: req.query.force === 'true',
+    allowAi: false,
+  });
   return sendSuccess(
     res,
     applications.map(serializeRankedApplication),
@@ -396,7 +419,7 @@ export const getJobRankingForCandidate = asyncHandler(async (req, res) => {
   if (!job) throw notFound('Job not found');
   if (!canManageJob(req, job)) throw forbidden('Not allowed to view this ranking');
 
-  const applications = await refreshJobRankings(job);
+  const applications = await refreshJobRankings(job, { allowAi: false });
   const id = String(req.params.candidateId);
   const index = applications.findIndex(
     (application) =>
@@ -415,10 +438,29 @@ export const refreshJobRanking = asyncHandler(async (req, res) => {
   // Force recalculation of local scores; AI is only regenerated when explicitly
   // requested with { ai: true } and still respects throttling/quota caches.
   const forceAi = req.body?.ai === true || req.query?.ai === 'true';
-  const applications = await refreshJobRankings(job, { force: true, forceAi });
+  const outcome = await refreshJobRankingsWithMeta(job, {
+    force: true,
+    forceAi,
+    allowAi: forceAi,
+  });
+
+  if (
+    forceAi &&
+    outcome.aiSucceeded &&
+    shouldDeductAiCredits(req.subscriptionAccess)
+  ) {
+    await debitCredits({
+      user: req.user._id,
+      amount: req.aiCreditCost,
+      feature: 'advanced_insights',
+      referenceId: `ai-ranking:${job._id}:${jobSkillsHash(job)}`,
+      subscription: req.subscriptionAccess?.subscription?.id || null,
+    });
+  }
+
   return sendSuccess(
     res,
-    applications.map(serializeRankedApplication),
+    outcome.applications.map(serializeRankedApplication),
     forceAi ? 'Ranking refreshed with AI analysis' : 'Ranking recalculated',
     200,
     aiMeta()

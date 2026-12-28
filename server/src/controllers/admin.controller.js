@@ -13,6 +13,7 @@ import {
   sendVerificationDocumentFile,
   serializeDocument,
 } from '../utils/verificationDocuments.js';
+import { reconcilePendingPayments } from '../services/payment.service.js';
 
 export const getAdminStats = asyncHandler(async (req, res) => {
   const [
@@ -298,6 +299,7 @@ export const getReports = asyncHandler(async (req, res) => {
       jobs: await Job.countDocuments({ createdAt: { $gte: start, $lt: end } }),
       applications: await Application.countDocuments({ createdAt: { $gte: start, $lt: end } }),
     });
+
   }
 
   return sendSuccess(
@@ -305,4 +307,13 @@ export const getReports = asyncHandler(async (req, res) => {
     { applicationsByStatus, jobsByCategory, totalJobs, totalInterviews, monthlyActivity: months },
     'Platform reports'
   );
+});
+
+export const reconcilePayments = asyncHandler(async (req, res) => {
+  const result = await reconcilePendingPayments({
+    olderThanMs: req.body.olderThanMs,
+    limit: req.body.limit,
+    actor: req.user,
+  });
+  return sendSuccess(res, result, 'Payment reconciliation completed');
 });

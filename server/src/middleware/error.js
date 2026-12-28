@@ -2,7 +2,6 @@ import mongoose from 'mongoose';
 import multer from 'multer';
 import { ApiError } from '../utils/apiError.js';
 import { sendError } from '../utils/response.js';
-import { env } from '../config/env.js';
 
 function handleMongooseError(err) {
   if (err instanceof mongoose.Error.ValidationError) {
@@ -54,7 +53,5 @@ export function errorHandler(err, req, res, next) {
 
   const response = { success: false, message: error.message };
   if (error.details) response.details = error.details;
-  if (env.nodeEnv === 'development' && error.statusCode >= 500) response.stack = err.stack;
-
   return res.status(error.statusCode).json(response);
 }

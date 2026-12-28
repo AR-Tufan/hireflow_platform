@@ -195,6 +195,7 @@ describe('Atomic AI credit allocation, debit and refund', () => {
     assert.equal(first.expired, true);
     assert.equal(first.balance, 0);
     assert.equal(first.transaction.amount, 12);
+    assert.equal(first.transaction.subscription, null);
 
     const second = await creditService.expireUnusedCredits({ user: user._id, referenceId: 'expire-P0' });
     assert.equal(second.expired, false);
@@ -207,6 +208,28 @@ describe('Atomic AI credit allocation, debit and refund', () => {
     const protectedBalance = await creditService.expireUnusedCredits({ user: user._id, referenceId: 'expire-old' });
     assert.equal(protectedBalance.expired, false);
     assert.equal(protectedBalance.balance, 20);
+  });
+
+  it('stores the relevant subscription on new expiry transactions without changing existing behavior', async () => {
+    const user = await makeUser('seeker');
+    await User.updateOne({ _id: user._id }, { $set: { aiCredits: 50 } });
+    const sub = await subscriptionService.createPendingSubscription({ user, planId: seekerPlan._id });
+    await Subscription.updateOne(
+      { _id: sub._id },
+      { $set: { status: 'cancelled', cancelledAt: new Date(), cancellationReason: 'user_cancelled' } }
+    );
+
+    const result = await creditService.expireUnusedCredits({
+      user: user._id,
+      subscriptionId: sub._id,
+      referenceId: 'expiry-with-subscription',
+    });
+
+    assert.equal(result.expired, true);
+    assert.equal(result.balance, 0);
+    assert.equal(result.transaction.subscription.toString(), sub._id.toString());
+    assert.equal(result.transaction.referenceId, 'expiry-with-subscription');
+    assert.equal(await creditService.getCreditBalance(user._id), 0);
   });
 });
 

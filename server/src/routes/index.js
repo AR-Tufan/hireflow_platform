@@ -11,6 +11,7 @@ import contactRoutes from './contact.routes.js';
 import adminRoutes from './admin.routes.js';
 import metaRoutes from './meta.routes.js';
 import subscriptionRoutes from './subscription.routes.js';
+import paymentRoutes from './payment.routes.js';
 
 const router = Router();
 
@@ -26,5 +27,6 @@ router.use('/contact', contactRoutes);
 router.use('/admin', adminRoutes);
 router.use('/meta', metaRoutes);
 router.use('/subscriptions', subscriptionRoutes);
+router.use('/payments', paymentRoutes);
 
 export default router;

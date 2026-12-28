@@ -134,6 +134,9 @@ let User;
 let Company;
 let Job;
 let Application;
+let Subscription;
+let SubscriptionPlan;
+let planService;
 let jwt;
 
 before(async () => {
@@ -152,6 +155,9 @@ before(async () => {
     import('../src/models/Company.js'),
     import('../src/models/Job.js'),
     import('../src/models/Application.js'),
+    import('../src/models/Subscription.js'),
+    import('../src/models/SubscriptionPlan.js'),
+    import('../src/services/plan.service.js'),
     import('jsonwebtoken'),
   ]);
   app = modules[0].default;
@@ -159,7 +165,10 @@ before(async () => {
   Company = modules[2].default;
   Job = modules[3].default;
   Application = modules[4].default;
-  jwt = modules[5].default;
+  Subscription = modules[5].default;
+  SubscriptionPlan = modules[6].default;
+  planService = modules[7];
+  jwt = modules[8].default;
   await mkdir(uploadDir, { recursive: true });
 });
 
@@ -239,10 +248,14 @@ describe('Gemini service (mocked - no live API quota used)', () => {
 describe('Gemini-backed ranking API (mocked)', () => {
   let employerToken;
   let otherEmployerToken;
+  let businessEmployerToken;
   let seekerToken;
   let jobId;
   let applicationId;
   let cvFile;
+  let freeJobId;
+  let businessJobId;
+  let proJobId;
 
   before(async () => {
     setGeminiClient(createMockGemini());
@@ -260,6 +273,33 @@ describe('Gemini-backed ranking API (mocked)', () => {
       verificationStatus: 'verified',
       company: company._id,
     });
+    await planService.ensureDefaultPlans();
+    const employerPro = await SubscriptionPlan.findOne({ slug: 'employer-pro', targetRole: 'employer' });
+    await Subscription.create({
+      user: employer._id,
+      plan: employerPro._id,
+      userRole: 'employer',
+      status: 'active',
+      billingCycle: 'monthly',
+      planSnapshot: {
+        planId: employerPro._id,
+        name: employerPro.name,
+        slug: employerPro.slug,
+        targetRole: employerPro.targetRole,
+        price: employerPro.price,
+        currency: employerPro.currency,
+        billingCycle: employerPro.billingCycle,
+        features: employerPro.features,
+        aiCredits: employerPro.aiCredits,
+      },
+      startDate: new Date(),
+      endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      activatedAt: new Date(),
+      lastPayment: null,
+      creditPeriodKey: '',
+      creditsAllocated: 0,
+    });
+    await User.updateOne({ _id: employer._id }, { $set: { aiCredits: 100 } });
     const otherEmployer = await User.create({
       name: 'Other AI Employer',
       email: 'ai-other-employer@test.com',
@@ -268,8 +308,80 @@ describe('Gemini-backed ranking API (mocked)', () => {
       verificationStatus: 'verified',
       company: otherCompany._id,
     });
+    const businessCompany = await Company.create({
+      name: 'Business AI Corp',
+      owner: new mongoose.Types.ObjectId(),
+    });
+    const businessEmployer = await User.create({
+      name: 'Business AI Employer',
+      email: 'ai-business-employer@test.com',
+      password: 'password123',
+      role: 'employer',
+      verificationStatus: 'verified',
+      company: businessCompany._id,
+    });
+    const employerBusiness = await SubscriptionPlan.findOne({
+      slug: 'employer-business',
+      targetRole: 'employer',
+    });
+    await Subscription.create({
+      user: businessEmployer._id,
+      plan: employerBusiness._id,
+      userRole: 'employer',
+      status: 'active',
+      billingCycle: 'monthly',
+      planSnapshot: {
+        planId: employerBusiness._id,
+        name: employerBusiness.name,
+        slug: employerBusiness.slug,
+        targetRole: employerBusiness.targetRole,
+        price: employerBusiness.price,
+        currency: employerBusiness.currency,
+        billingCycle: employerBusiness.billingCycle,
+        features: employerBusiness.features,
+        aiCredits: employerBusiness.aiCredits,
+      },
+      startDate: new Date(),
+      endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      activatedAt: new Date(),
+      lastPayment: null,
+      creditPeriodKey: '',
+      creditsAllocated: 0,
+    });
+    await User.updateOne({ _id: businessEmployer._id }, { $set: { aiCredits: 500 } });
     employerToken = jwt.sign({ id: employer._id, role: employer.role }, env.jwtSecret);
     otherEmployerToken = jwt.sign({ id: otherEmployer._id, role: otherEmployer.role }, env.jwtSecret);
+    businessEmployerToken = jwt.sign(
+      { id: businessEmployer._id, role: businessEmployer.role },
+      env.jwtSecret
+    );
+
+    const freeJob = await Job.create({
+      title: 'Free Employer Job',
+      company: otherCompany._id,
+      companyName: otherCompany.name,
+      postedBy: otherEmployer._id,
+      status: 'Active',
+    });
+    freeJobId = freeJob._id;
+    const businessJob = await Job.create({
+      title: 'Business Employer Job',
+      company: businessCompany._id,
+      companyName: businessCompany.name,
+      postedBy: businessEmployer._id,
+      status: 'Active',
+    });
+    businessJobId = businessJob._id;
+    const proJob = await Job.create({
+      title: 'Pro Employer Job',
+      company: company._id,
+      companyName: company.name,
+      postedBy: employer._id,
+      status: 'Active',
+      skills: ['JavaScript', 'React.js', 'Node.js', 'MongoDB', 'Express.js'],
+      preferredSkills: ['TypeScript', 'Docker'],
+    });
+    proJobId = proJob._id;
 
     cvFile = `ai-cv-${Date.now()}.pdf`;
     await writeFile(path.join(uploadDir, cvFile), createPdf(CV_LINES));
@@ -305,6 +417,11 @@ describe('Gemini-backed ranking API (mocked)', () => {
       .send({ coverLetter: 'Interested' })
       .expect(201);
     applicationId = application.body.data._id;
+    await request(app)
+      .post(`/api/applications/apply/${proJobId}`)
+      .set('Authorization', auth(seekerToken))
+      .send({ coverLetter: 'Interested in Pro job' })
+      .expect(201);
   });
 
   after(async () => {
@@ -314,8 +431,9 @@ describe('Gemini-backed ranking API (mocked)', () => {
 
   it('stores preferred skills on jobs and exposes AI insights in the ranking', async () => {
     const response = await request(app)
-      .get(`/api/jobs/${jobId}/ranking`)
+      .post(`/api/jobs/${jobId}/ranking/refresh`)
       .set('Authorization', auth(employerToken))
+      .send({ ai: true })
       .expect(200);
 
     const row = response.body.data.find((item) => item.applicationId === applicationId);
@@ -332,6 +450,7 @@ describe('Gemini-backed ranking API (mocked)', () => {
     assert.equal(row.cvEndpoint, `/api/users/applications/${applicationId}/resume`);
     assert.equal(response.body.meta.ai.enabled, true);
     assert.doesNotMatch(JSON.stringify(response.body), /GEMINI_API_KEY|AIza/);
+    assert.equal((await User.findOne({ email: 'ai-employer@test.com' })).aiCredits, 98);
 
     const candidate = await request(app)
       .get(`/api/jobs/${jobId}/ranking/${applicationId}`)
@@ -339,6 +458,45 @@ describe('Gemini-backed ranking API (mocked)', () => {
       .expect(200);
     assert.equal(candidate.body.data.applicationId, applicationId);
     assert.equal(candidate.body.data.aiStatus, 'ok');
+  });
+
+  it('blocks free AI ranking and allows Pro and Business AI ranking', async () => {
+    await request(app)
+      .get(`/api/jobs/${freeJobId}/ranking`)
+      .set('Authorization', auth(otherEmployerToken))
+      .expect(200);
+
+    await request(app)
+      .post(`/api/jobs/${freeJobId}/ranking/refresh`)
+      .set('Authorization', auth(otherEmployerToken))
+      .send({ ai: true })
+      .expect(403);
+
+    await request(app)
+      .post(`/api/jobs/${proJobId}/ranking/refresh`)
+      .set('Authorization', auth(employerToken))
+      .send({ ai: true })
+      .expect(200);
+
+    await request(app)
+      .post(`/api/jobs/${businessJobId}/ranking/refresh`)
+      .set('Authorization', auth(businessEmployerToken))
+      .send({ ai: true })
+      .expect(200);
+  });
+
+  it('blocks AI ranking when the premium employer has insufficient credits', async () => {
+    const employer = await User.findOne({ email: 'ai-employer@test.com' });
+    await User.updateOne({ _id: employer._id }, { $set: { aiCredits: 1 } });
+
+    await request(app)
+      .post(`/api/jobs/${jobId}/ranking/refresh`)
+      .set('Authorization', auth(employerToken))
+      .send({ ai: true })
+      .expect(403);
+
+    assert.equal((await User.findById(employer._id)).aiCredits, 1);
+    await User.updateOne({ _id: employer._id }, { $set: { aiCredits: 100 } });
   });
 
   it('reuses cached CV analysis and cached match evaluation on page refreshes', async () => {
@@ -371,7 +529,16 @@ describe('Gemini-backed ranking API (mocked)', () => {
       .set('Authorization', auth(employerToken))
       .send({ ai: true })
       .expect(200);
-    assert.equal(calls, 1, 'explicit AI refresh recomputes job-specific evaluation once');
+    await User.updateOne({ email: 'ai-employer@test.com' }, { $set: { aiCredits: 98 } });
+    await request(app)
+      .post(`/api/jobs/${jobId}/ranking/refresh`)
+      .set('Authorization', auth(employerToken))
+      .send({ ai: true })
+      .expect(200);
+    assert.equal(calls, 2, 'retry recomputes the AI evaluation but does not duplicate the charge');
+    const employer = await User.findOne({ email: 'ai-employer@test.com' });
+    assert.equal(employer.aiCredits, 98);
+    assert.equal((await User.findById(employer._id)).aiCredits, 98);
   });
 
   it('keeps cached AI insights when a forced refresh hits Gemini quota limits', async () => {
@@ -383,6 +550,7 @@ describe('Gemini-backed ranking API (mocked)', () => {
       .send({ ai: true })
       .expect(200);
 
+    assert.equal((await User.findOne({ email: 'ai-employer@test.com' })).aiCredits, 98);
     assert.ok(calls <= 1);
     const row = response.body.data.find((item) => item.applicationId === applicationId);
     assert.equal(row.aiStatus, 'ok', 'cached semantic evaluation survives quota failure');

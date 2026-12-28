@@ -17,6 +17,7 @@ import { protect } from '../middleware/auth.js';
 import { cvUpload } from '../config/upload.js';
 import { validate } from '../middleware/validate.js';
 import { objectIdParam, passwordRule } from '../validators/common.js';
+import { gateAiCvAnalysis } from '../middleware/premium.js';
 
 const router = Router();
 
@@ -27,7 +28,7 @@ router.patch('/me/password', [passwordRule('currentPassword'), passwordRule('new
 router.get('/me/resume', getResume);
 router.get('/me/resume/file', getMyResumeFile);
 router.put('/me/resume', updateResume);
-router.post('/me/resume/upload', cvUpload.single('resume'), uploadResume);
+router.post('/me/resume/upload', gateAiCvAnalysis(), cvUpload.single('resume'), uploadResume);
 router.delete('/me/resume', deleteResume);
 router.get('/applications/:id/resume', objectIdParam(), validate, getApplicationResumeFile);
 router.get('/me/stats', getSeekerStats);

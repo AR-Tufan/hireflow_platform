@@ -5,6 +5,7 @@ import {
   assertActiveSubscription,
   assertPremiumFeature,
   assertAiCredits,
+  resolveAccess,
 } from '../services/accessControl.service.js';
 
 /**
@@ -63,5 +64,44 @@ export const checkAiCredits = (requiredCredits) =>
     const cost = resolveCost(requiredCredits, req);
     req.subscriptionAccess = await assertAiCredits(req.user, cost);
     req.aiCreditCost = cost;
+    next();
+  });
+
+export const requireAiRankingAccess = () =>
+  asyncHandler(async (req, _res, next) => {
+    const requestedAi = req.body?.ai === true || req.query?.ai === 'true';
+    if (!requestedAi) return next();
+
+    req.subscriptionAccess = await assertPremiumFeature(req.user, 'advanced_insights');
+    const cost = aiCreditCost('advanced_insights');
+    req.subscriptionAccess = await assertAiCredits(req.user, cost);
+    req.aiCreditCost = cost;
+    next();
+  });
+
+export const gateAiCvAnalysis = () =>
+  asyncHandler(async (req, _res, next) => {
+    const access = await resolveAccess(req.user);
+    req.subscriptionAccess = access;
+    req.aiCvAnalysisEnabled = false;
+    req.aiCreditInsufficient = false;
+
+    if (access.isAdmin) {
+      req.aiCvAnalysisEnabled = true;
+      return next();
+    }
+
+    if (!access.isPremium || !access.premiumFeatures.includes('ai_cv_review')) {
+      return next();
+    }
+
+    const cost = aiCreditCost('ai_cv_review');
+    req.aiCreditCost = cost;
+    if (access.aiCredits < cost) {
+      req.aiCreditInsufficient = true;
+      return next();
+    }
+
+    req.aiCvAnalysisEnabled = true;
     next();
   });

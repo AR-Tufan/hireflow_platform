@@ -85,7 +85,13 @@ export default function EmployerRankingPage() {
   const [refreshError, setRefreshError] = useState("");
 
   const jobsState = useApiData(() => apiEndpoints.myJobs(), []);
+  const accessState = useApiData(() => apiEndpoints.subscriptionAccess(), []);
   const jobs = jobsState.data?.data || [];
+  const access = accessState.data?.data;
+  const aiRankingAvailable =
+    access?.isAdmin || access?.premiumFeatures?.includes("advanced_insights");
+  const aiCreditsAvailable =
+    access?.isAdmin || Number(access?.aiCredits ?? 0) >= 2;
   const selectedJobId = params.get("job") || jobs[0]?._id || "";
 
   // Keep the URL in sync with the selected job without triggering extra API calls.
@@ -175,7 +181,12 @@ export default function EmployerRankingPage() {
                 </button>
                 <button
                   className="rounded-xl bg-[#4F46E5] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#4338CA] disabled:opacity-60"
-                  disabled={refreshing || rankingState.loading}
+                  disabled={
+                    refreshing ||
+                    rankingState.loading ||
+                    !aiRankingAvailable ||
+                    !aiCreditsAvailable
+                  }
                   onClick={() => handleRefresh(true)}
                   title="Regenerate Gemini semantic insights (uses API quota, cached when unavailable)"
                   type="button"
@@ -189,7 +200,27 @@ export default function EmployerRankingPage() {
                 {aiNotice}
               </div>
             )}
+            {!accessState.loading && !accessState.error && (
+              <div className="mt-3 text-sm text-slate-600">
+                Current AI credits:{" "}
+                <strong className="text-slate-900">
+                  {access?.isAdmin ? "Admin exempt" : access?.aiCredits ?? 0}
+                </strong>
+              </div>
+            )}
             {refreshError && <div className="mt-3"><ErrorState message={refreshError} /></div>}
+            {!accessState.loading && !accessState.error && !aiRankingAvailable && (
+              <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-sm text-indigo-800">
+                AI semantic ranking is a Premium feature.{" "}
+                <Link className="font-semibold underline" to="/pricing">Upgrade your plan</Link>.
+              </div>
+            )}
+            {!accessState.loading && !accessState.error && aiRankingAvailable && !aiCreditsAvailable && (
+              <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                Insufficient AI credits. Current balance: {access?.aiCredits ?? 0}. You need 2 credits
+                for an AI semantic refresh.
+              </div>
+            )}
           </div>
 
           <div className="dashboard-box rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_12px_30px_rgba(15,23,42,0.04)]">

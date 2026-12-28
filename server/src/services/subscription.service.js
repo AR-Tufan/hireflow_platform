@@ -79,6 +79,7 @@ export async function repairMissingEndDate(userId, session = null) {
         await expireUnusedCredits({
           user: userId,
           referenceId: `expiry:${sub._id}:${sub.creditPeriodKey || 'P0'}:repaired`,
+          subscriptionId: sub._id,
           session,
           excludeSubscriptionId: sub._id,
         });
@@ -125,6 +126,7 @@ async function expireForUser(userId, session = null) {
     await expireUnusedCredits({
       user: userId,
       referenceId: `expiry:${expired._id}:${expired.creditPeriodKey || 'P0'}`,
+      subscriptionId: expired._id,
       session,
       excludeSubscriptionId: expired._id,
     });
@@ -176,6 +178,7 @@ export async function expireStaleSubscriptions() {
     await expireUnusedCredits({
       user: item.user,
       referenceId: `expiry:${item._id}:${item.creditPeriodKey || 'P0'}`,
+      subscriptionId: item._id,
       excludeSubscriptionId: item._id,
     });
     await recordAudit({
@@ -463,6 +466,7 @@ export async function cancelSubscription({ user, subscriptionId, actor = null })
       await expireUnusedCredits({
         user: sub.user,
         referenceId: `expiry:${sub._id}:${previous.creditPeriodKey || 'P0'}:cancelled`,
+        subscriptionId: sub._id,
         session,
         excludeSubscriptionId: sub._id,
       });
@@ -522,6 +526,7 @@ export async function suspendSubscription({ subscriptionId, reason = '', actor }
       await expireUnusedCredits({
         user: sub.user,
         referenceId: `expiry:${sub._id}:${previous.creditPeriodKey || 'P0'}:suspended`,
+        subscriptionId: sub._id,
         session,
         excludeSubscriptionId: sub._id,
       });

@@ -13,6 +13,7 @@ import {
   removeJob,
   reviewJob,
   getReports,
+  reconcilePayments,
 } from '../controllers/admin.controller.js';
 import { protect, authorize } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
@@ -59,5 +60,14 @@ router.patch(
 );
 router.delete('/jobs/:id', objectIdParam(), validate, removeJob);
 router.get('/reports', getReports);
+router.post(
+  '/payments/reconcile',
+  [
+    body('olderThanMs').optional().isInt({ min: 0, max: 86400000 }),
+    body('limit').optional().isInt({ min: 1, max: 100 }),
+  ],
+  validate,
+  reconcilePayments
+);
 
 export default router;

@@ -83,6 +83,13 @@ export const paymentRateLimit = createRateLimiter({
   message: 'Too many payment requests. Please try again later',
 });
 
+export const paymentCallbackRateLimit = createRateLimiter({
+  windowMs: env.rateLimitWindowMs,
+  max: 60,
+  prefix: 'payment-callback',
+  message: 'Too many payment callback requests. Please try again later',
+});
+
 export const aiRateLimit = createRateLimiter({
   windowMs: env.rateLimitWindowMs,
   max: env.aiRateLimitMax,

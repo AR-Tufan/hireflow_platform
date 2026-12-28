@@ -12,6 +12,8 @@ let guardApp;
 let User;
 let SubscriptionPlan;
 let Subscription;
+let Company;
+let Job;
 let AuditLog;
 let planService;
 let subscriptionService;
@@ -35,6 +37,8 @@ before(async () => {
     import('../src/models/User.js'),
     import('../src/models/SubscriptionPlan.js'),
     import('../src/models/Subscription.js'),
+    import('../src/models/Company.js'),
+    import('../src/models/Job.js'),
     import('../src/models/AuditLog.js'),
     import('../src/services/plan.service.js'),
     import('../src/services/subscription.service.js'),
@@ -48,14 +52,16 @@ before(async () => {
   User = modules[1].default;
   SubscriptionPlan = modules[2].default;
   Subscription = modules[3].default;
-  AuditLog = modules[4].default;
-  planService = modules[5];
-  subscriptionService = modules[6];
-  accessService = modules[7];
-  premiumMiddleware = modules[8];
-  rateLimitMiddleware = modules[9];
-  const { protect } = modules[10];
-  const { errorHandler } = modules[11];
+  Company = modules[4].default;
+  Job = modules[5].default;
+  AuditLog = modules[6].default;
+  planService = modules[7];
+  subscriptionService = modules[8];
+  accessService = modules[9];
+  premiumMiddleware = modules[10];
+  rateLimitMiddleware = modules[11];
+  const { protect } = modules[12];
+  const { errorHandler } = modules[13];
 
   const inserted = await planService.ensureDefaultPlans();
   assert.equal(inserted, 5);
@@ -111,6 +117,100 @@ describe('DB-driven subscription plans', () => {
     const updated = await SubscriptionPlan.findById(bySlug['employer-pro']._id);
     assert.equal(updated.price, 1099);
     await planService.updatePlan(bySlug['employer-pro']._id, { price: 999 });
+  });
+
+  describe('Active job limit enforcement', () => {
+    async function createEmployerWithPlan(slug) {
+      const counter = Math.floor(Math.random() * 1000000);
+      const user = await User.create({
+        name: `Limit Employer ${counter}`,
+        email: `limit-${counter}@sub.test`,
+        password: 'password123',
+        role: 'employer',
+        verificationStatus: 'verified',
+      });
+      const company = await Company.create({
+        name: `Limit Company ${counter}`,
+        owner: user._id,
+      });
+      await User.updateOne({ _id: user._id }, { $set: { company: company._id } });
+
+      if (slug !== 'employer-free') {
+        const plan = await SubscriptionPlan.findOne({ slug, targetRole: 'employer' });
+        await Subscription.create({
+          user: user._id,
+          plan: plan._id,
+          userRole: 'employer',
+          status: 'active',
+          billingCycle: 'monthly',
+          planSnapshot: {
+            planId: plan._id,
+            name: plan.name,
+            slug: plan.slug,
+            targetRole: plan.targetRole,
+            price: plan.price,
+            currency: plan.currency,
+            billingCycle: plan.billingCycle,
+            features: plan.features,
+            aiCredits: plan.aiCredits,
+          },
+          startDate: new Date(),
+          endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+          activatedAt: new Date(),
+          lastPayment: null,
+          creditPeriodKey: '',
+          creditsAllocated: 0,
+        });
+      }
+
+      return {
+        user,
+        company,
+        token: jwt.sign({ id: user._id, role: user.role }, process.env.JWT_SECRET),
+      };
+    }
+
+    async function seedActiveJobs(user, company, count) {
+      await Job.insertMany(
+        Array.from({ length: count }, (_, index) => ({
+          title: `Limit Job ${index + 1}`,
+          company: company._id,
+          companyName: company.name,
+          postedBy: user._id,
+          status: 'Active',
+        }))
+      );
+    }
+
+    async function createOne(user, company, token, title) {
+      return request(app)
+        .post('/api/jobs')
+        .set('Authorization', auth(token))
+        .send({
+          title,
+          company: company._id,
+          category: 'IT & Software',
+          jobType: 'Full Time',
+        });
+    }
+
+    it('enforces Free, Pro and Business active-job limits from plan configuration', async () => {
+      const free = await createEmployerWithPlan('employer-free');
+      await seedActiveJobs(free.user, free.company, 5);
+      const freeBlocked = await createOne(free.user, free.company, free.token, 'Free Limit Extra');
+      assert.equal(freeBlocked.status, 403);
+      assert.match(freeBlocked.body.message, /limit reached/i);
+
+      const pro = await createEmployerWithPlan('employer-pro');
+      await seedActiveJobs(pro.user, pro.company, 24);
+      assert.equal((await createOne(pro.user, pro.company, pro.token, 'Pro Limit 25')).status, 201);
+      assert.equal((await createOne(pro.user, pro.company, pro.token, 'Pro Limit Extra')).status, 403);
+
+      const business = await createEmployerWithPlan('employer-business');
+      await seedActiveJobs(business.user, business.company, 99);
+      assert.equal((await createOne(business.user, business.company, business.token, 'Business Limit 100')).status, 201);
+      assert.equal((await createOne(business.user, business.company, business.token, 'Business Limit Extra')).status, 403);
+    });
   });
 
   it('serves public plans from MongoDB filtered by role', async () => {

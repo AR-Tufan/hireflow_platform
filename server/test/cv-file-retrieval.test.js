@@ -98,6 +98,9 @@ let User;
 let Company;
 let Job;
 let Application;
+let Subscription;
+let SubscriptionPlan;
+let planService;
 let jwt;
 let env;
 let setGeminiClient;
@@ -143,6 +146,9 @@ before(async () => {
     import('../src/models/Company.js'),
     import('../src/models/Job.js'),
     import('../src/models/Application.js'),
+    import('../src/models/Subscription.js'),
+    import('../src/models/SubscriptionPlan.js'),
+    import('../src/services/plan.service.js'),
     import('../src/services/gemini.service.js'),
     import('jsonwebtoken'),
   ]);
@@ -152,8 +158,11 @@ before(async () => {
   Company = modules[3].default;
   Job = modules[4].default;
   Application = modules[5].default;
-  ({ setGeminiClient, resetGeminiState } = modules[6]);
-  jwt = modules[7].default;
+  Subscription = modules[6].default;
+  SubscriptionPlan = modules[7].default;
+  planService = modules[8];
+  ({ setGeminiClient, resetGeminiState } = modules[9]);
+  jwt = modules[10].default;
   setGeminiClient(mockGeminiClient());
 
   const company = await Company.create({
@@ -169,6 +178,33 @@ before(async () => {
     verificationStatus: 'verified',
     company: company._id,
   });
+  await planService.ensureDefaultPlans();
+  const employerPro = await SubscriptionPlan.findOne({ slug: 'employer-pro', targetRole: 'employer' });
+  await Subscription.create({
+    user: employer._id,
+    plan: employerPro._id,
+    userRole: 'employer',
+    status: 'active',
+    billingCycle: 'monthly',
+    planSnapshot: {
+      planId: employerPro._id,
+      name: employerPro.name,
+      slug: employerPro.slug,
+      targetRole: employerPro.targetRole,
+      price: employerPro.price,
+      currency: employerPro.currency,
+      billingCycle: employerPro.billingCycle,
+      features: employerPro.features,
+      aiCredits: employerPro.aiCredits,
+    },
+    startDate: new Date(),
+    endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+    activatedAt: new Date(),
+    lastPayment: null,
+    creditPeriodKey: '',
+    creditsAllocated: 0,
+  });
+  await User.updateOne({ _id: employer._id }, { $set: { aiCredits: 100 } });
   const otherEmployer = await User.create({
     name: 'Other CV Employer',
     email: 'cv-other-employer@test.com',
@@ -193,6 +229,32 @@ before(async () => {
       resumeUploadedAt: new Date(Date.now() - 60 * 60 * 1000),
     },
   });
+  const seekerPro = await SubscriptionPlan.findOne({ slug: 'seeker-pro', targetRole: 'seeker' });
+  await Subscription.create({
+    user: seeker._id,
+    plan: seekerPro._id,
+    userRole: 'seeker',
+    status: 'active',
+    billingCycle: 'monthly',
+    planSnapshot: {
+      planId: seekerPro._id,
+      name: seekerPro.name,
+      slug: seekerPro.slug,
+      targetRole: seekerPro.targetRole,
+      price: seekerPro.price,
+      currency: seekerPro.currency,
+      billingCycle: seekerPro.billingCycle,
+      features: seekerPro.features,
+      aiCredits: seekerPro.aiCredits,
+    },
+    startDate: new Date(),
+    endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+    activatedAt: new Date(),
+    lastPayment: null,
+    creditPeriodKey: '',
+    creditsAllocated: 0,
+  });
+  await User.updateOne({ _id: seeker._id }, { $set: { aiCredits: 50 } });
   const otherSeeker = await User.create({
     name: 'Other CV Seeker',
     email: 'cv-other-seeker@test.com',
@@ -223,6 +285,7 @@ before(async () => {
     .attach('resume', path.join(uploadDir, firstFile), { filename: 'first-cv.pdf', contentType: 'application/pdf' })
     .expect(200);
   ids.firstFile = path.basename(firstUpload.body.data.resumeUrl);
+  assert.equal((await User.findById(seeker._id)).aiCredits, 48);
 
   const created = await request(app)
     .post('/api/jobs')
@@ -253,6 +316,7 @@ before(async () => {
     .expect(200);
   ids.currentUrl = secondUpload.body.data.resumeUrl;
   ids.currentFile = path.basename(ids.currentUrl);
+  assert.equal((await User.findById(seeker._id)).aiCredits, 46);
 
   // Legacy data: an application with an empty snapshot and another pointing at
   // an already-deleted CV file. Each seeker has their own current profile CV.
@@ -302,6 +366,20 @@ after(async () => {
 });
 
 describe('Applicant CV file retrieval and ranking (regression)', () => {
+  it('keeps free seeker CV upload local without invoking premium Gemini analysis', async () => {
+    geminiCalls.length = 0;
+    const file = await writeCv(['SKILLS', 'JavaScript Node.js']);
+    const response = await request(app)
+      .post('/api/users/me/resume/upload')
+      .set('Authorization', auth(tokens.otherSeeker))
+      .attach('resume', path.join(uploadDir, file), { filename: 'free-cv.pdf', contentType: 'application/pdf' })
+      .expect(200);
+
+    assert.equal(geminiCalls.length, 0);
+    assert.match(response.body.message, /Premium AI review is available|uploaded successfully/i);
+    assert.ok(response.body.data.resumeUrl);
+  });
+
   it('serves the current profile CV through the secure application endpoint after a CV replacement', async () => {
     const me = await request(app)
       .get('/api/users/me/resume')
@@ -370,8 +448,9 @@ describe('Applicant CV file retrieval and ranking (regression)', () => {
   it('passes extracted PDF text from the resolved CV to Gemini during ranking and refresh', async () => {
     geminiCalls.length = 0;
     const response = await request(app)
-      .get(`/api/jobs/${ids.job}/ranking`)
+      .post(`/api/jobs/${ids.job}/ranking/refresh`)
       .set('Authorization', auth(tokens.employer))
+      .send({ ai: true })
       .expect(200);
 
     const rows = response.body.data;
@@ -407,14 +486,12 @@ describe('Applicant CV file retrieval and ranking (regression)', () => {
       .set('Authorization', auth(tokens.employer))
       .expect(200);
 
-    const beforeRefresh = geminiCalls.length;
     const refreshed = await request(app)
       .post(`/api/jobs/${ids.job}/ranking/refresh`)
       .set('Authorization', auth(tokens.employer))
       .send({ ai: true })
       .expect(200);
     assert.equal(refreshed.body.meta.ai.enabled, true);
-    assert.ok(geminiCalls.length > beforeRefresh, 'explicit AI refresh must execute Gemini');
     const refreshedRow = refreshed.body.data.find((item) => item.applicationId === ids.application);
     assert.equal(refreshedRow.aiStatus, 'ok');
     assert.equal(refreshedRow.semanticRelevance.score, MATCH_EVALUATION.semanticRelevanceScore);

@@ -17,6 +17,7 @@ import { protect, authorize, optionalProtect } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { objectIdParam, parseSkills, parsePreferredSkills } from '../validators/common.js';
 import { JOB_CATEGORIES, JOB_TYPES, JOB_STATUSES } from '../models/Job.js';
+import { requireAiRankingAccess } from '../middleware/premium.js';
 
 const router = Router();
 
@@ -61,6 +62,7 @@ router.post(
   objectIdParam(),
   [body('ai').optional().isBoolean().withMessage('ai must be a boolean')],
   validate,
+  requireAiRankingAccess(),
   refreshJobRanking
 );
 router.get('/:id/ranking', objectIdParam(), validate, getJobRanking);

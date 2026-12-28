@@ -210,6 +210,7 @@ export async function analyzeCvProfile({
   resume = {},
   resumeUrl = '',
   forceAi = false,
+  allowAi = true,
   extracted = null,
 } = {}) {
   const resumeData = plain(resume);
@@ -243,6 +244,18 @@ export async function analyzeCvProfile({
       aiAnalyzedNow: false,
       cvText,
       notice: '',
+    };
+  }
+
+  if (!allowAi) {
+    return {
+      analysis,
+      aiAnalysis: fallbackAiAnalysis('skipped', 'Premium AI CV review is not available for this account.'),
+      candidateSkills,
+      extractedNow,
+      aiAnalyzedNow: false,
+      cvText,
+      notice: 'Premium AI CV review is not available for this account.',
     };
   }
 

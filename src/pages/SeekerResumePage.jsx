@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import { ErrorState, LoadingState } from "../components/AsyncState";
 import { FormMessage } from "../components/AuthUi";
@@ -29,7 +30,13 @@ function toEducationRows(education = []) {
 export default function SeekerResumePage() {
   const { refreshUser } = useAuth();
   const { data, loading, error, setData } = useApiData(() => apiEndpoints.resume(), []);
+  const accessState = useApiData(() => apiEndpoints.subscriptionAccess(), []);
   const resume = data?.data || {};
+  const access = accessState.data?.data;
+  const aiReviewAvailable =
+    access?.isAdmin || access?.premiumFeatures?.includes("ai_cv_review");
+  const aiCreditsAvailable =
+    access?.isAdmin || Number(access?.aiCredits ?? 0) >= 2;
   const fileInputRef = useRef(null);
 
   const [selectedFile, setSelectedFile] = useState(null);
@@ -184,6 +191,25 @@ export default function SeekerResumePage() {
             ) : (
               <>
                 <FormMessage error={uploadError} success={uploadSuccess} />
+                {!accessState.loading && !accessState.error && !aiReviewAvailable && (
+                  <div className="mb-5 rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-sm text-indigo-800">
+                    Premium AI CV review is locked.{" "}
+                    <Link className="font-semibold underline" to="/pricing">Upgrade your plan</Link>.
+                    Normal CV upload and profile editing remain available.
+                  </div>
+                )}
+                {!accessState.loading && !accessState.error && aiReviewAvailable && !aiCreditsAvailable && (
+                  <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+                    Insufficient AI credits for premium CV review. Current balance: {access?.aiCredits ?? 0}.
+                    Normal CV upload will continue without AI analysis.
+                  </div>
+                )}
+                {!accessState.loading && !accessState.error && aiReviewAvailable && aiCreditsAvailable && (
+                  <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+                    Premium AI CV review is enabled. Current AI credits:{" "}
+                    <strong>{access?.isAdmin ? "Admin exempt" : access?.aiCredits ?? 0}</strong>.
+                  </div>
+                )}
                 {resume.analysis?.status && resume.analysis.status !== "ok" && (
                   <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800" role="status">
                     CV analysis: {resume.analysis.message}

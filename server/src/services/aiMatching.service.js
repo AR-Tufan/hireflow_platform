@@ -59,6 +59,7 @@ export async function resolveAiMatch({
   candidateSkills = [],
   cvText = '',
   forceAi = false,
+  allowAi = true,
 }) {
   const cached = plain(application?.ranking?.ai);
   const cacheValid =
@@ -73,6 +74,15 @@ export async function resolveAiMatch({
     return fallbackResult({
       status: 'skipped',
       message: analysis?.message || 'No readable CV text was available for AI analysis.',
+      jobHash,
+      cvHash,
+    });
+  }
+
+  if (!allowAi) {
+    return fallbackResult({
+      status: 'disabled',
+      message: 'Premium AI semantic ranking is not available for this account.',
       jobHash,
       cvHash,
     });

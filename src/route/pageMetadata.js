@@ -99,6 +99,26 @@ export const pageMetadata = {
     "title": "Login - HireFlow",
     "hasHeader": true
   },
+  "/pricing": {
+    "title": "Premium Plans - HireFlow",
+    "hasHeader": true
+  },
+  "/subscription": {
+    "title": "Premium Subscription - HireFlow",
+    "hasHeader": true
+  },
+  "/payment/success": {
+    "title": "Payment Result - HireFlow",
+    "hasHeader": true
+  },
+  "/payment/fail": {
+    "title": "Payment Result - HireFlow",
+    "hasHeader": true
+  },
+  "/payment/cancel": {
+    "title": "Payment Result - HireFlow",
+    "hasHeader": true
+  },
   "/register-employer": {
     "title": "Register as Employer - HireFlow",
     "hasHeader": false

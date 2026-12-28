@@ -16,6 +16,8 @@ import {
   refreshApplicantRankings,
   syncResumeAnalysis,
 } from '../services/rankingPersistence.service.js';
+import { debitCredits } from '../services/credit.service.js';
+import { shouldDeductAiCredits } from '../services/accessControl.service.js';
 
 const PROFILE_FIELDS = [
   'name',
@@ -98,7 +100,7 @@ export const updateResume = asyncHandler(async (req, res) => {
     { new: true, runValidators: true }
   );
   // Profile skills influence ranking, so refresh this seeker's applications.
-  await refreshApplicantRankings(user._id);
+  await refreshApplicantRankings(user._id, { allowAi: false });
   return sendSuccess(res, user.resume, 'Resume updated successfully');
 });
 
@@ -133,15 +135,31 @@ export const uploadResume = asyncHandler(async (req, res) => {
   // once, run Gemini CV analysis once (when configured), and cache both on the
   // profile so ranking requests never re-read or re-analyse the same CV.
   const currentResume = user.resume?.toObject?.() || user.resume || {};
-  const { analysis, candidateSkills, aiAnalysis, notice } = await analyzeCvProfile({
+  const allowAi = req.aiCvAnalysisEnabled === true;
+  const { analysis, candidateSkills, aiAnalysis, aiAnalyzedNow, notice } = await analyzeCvProfile({
     resume: { ...currentResume, analysis: null, aiAnalysis: null, resumeUploadedAt: null },
     resumeUrl,
+    allowAi,
   });
   await syncResumeAnalysis(user._id, analysis, candidateSkills, aiAnalysis);
 
   // Existing applications must be re-ranked against the latest CV version.
   // AI match caches are keyed by CV hash, so unchanged jobs reuse prior results.
-  await refreshApplicantRankings(user._id);
+  await refreshApplicantRankings(user._id, { allowAi: false });
+
+  if (
+    allowAi &&
+    aiAnalyzedNow &&
+    shouldDeductAiCredits(req.subscriptionAccess)
+  ) {
+    await debitCredits({
+      user: user._id,
+      amount: req.aiCreditCost,
+      feature: 'ai_cv_review',
+      referenceId: `ai-cv:${user._id}:${analysis.textHash}`,
+      subscription: req.subscriptionAccess?.subscription?.id || null,
+    });
+  }
 
   // Remove the previous CV only when it was stored by this upload endpoint.
   const previousUrl = req.user.resume?.resumeUrl;
@@ -150,10 +168,16 @@ export const uploadResume = asyncHandler(async (req, res) => {
   }
 
   const refreshed = await User.findById(user._id);
+  const uploadNotice =
+    req.aiCreditInsufficient
+      ? 'CV uploaded. Premium AI review was skipped because your AI credit balance is insufficient.'
+      : !allowAi
+        ? 'CV uploaded. Premium AI review is available with a Pro subscription.'
+        : notice;
   return sendSuccess(
     res,
     refreshed.resume,
-    notice ? `CV uploaded successfully. ${notice}` : 'CV uploaded successfully'
+    uploadNotice ? `CV uploaded successfully. ${uploadNotice}` : 'CV uploaded successfully'
   );
 });
 
@@ -175,7 +199,7 @@ export const deleteResume = asyncHandler(async (req, res) => {
 
   await Application.updateMany({ applicant: user._id }, { $set: { resumeUrl: '' } });
   await removeStoredResumeFile(previousUrl);
-  await refreshApplicantRankings(user._id);
+  await refreshApplicantRankings(user._id, { allowAi: false });
   return sendSuccess(res, user.resume, 'CV deleted successfully');
 });
 

@@ -60,6 +60,7 @@ export async function applyRankingToApplication({
   applicant,
   force = false,
   forceAi = false,
+  allowAi = true,
   extractedAnalysis = null,
 }) {
   const resumeData = plain(applicant?.resume);
@@ -84,6 +85,7 @@ export async function applyRankingToApplication({
   } = await analyzeCvProfile({
     resume: resumeData,
     resumeUrl,
+    allowAi,
     extracted: extractedAnalysis
       ? {
           ...extractedAnalysis,
@@ -118,8 +120,10 @@ export async function applyRankingToApplication({
     jobHash: hash,
     candidateSkills,
     cvText,
+    allowAi,
     forceAi: forceAi || aiAnalyzedNow,
   });
+  const aiProcessedSucceeded = aiResult.status === 'ok';
 
   // Never discard a valid cached AI evaluation when a forced refresh hits
   // quota, rate limits or a timeout.
@@ -151,11 +155,11 @@ export async function applyRankingToApplication({
     await syncResumeAnalysis(applicant._id, analysis, candidateSkills, aiAnalysis);
   }
 
-  return { application, changed: true, analysis };
+  return { application, changed: true, analysis, aiSucceeded: aiProcessedSucceeded };
 }
 
 /** Refresh every application of a seeker (used when a CV is uploaded/removed). */
-export async function refreshApplicantRankings(applicantId, { forceAi = false } = {}) {
+export async function refreshApplicantRankings(applicantId, { forceAi = false, allowAi = true } = {}) {
   const applications = await Application.find({ applicant: applicantId }).populate('job applicant');
   let shared = { applicantId: null, analysis: null };
   let updated = 0;
@@ -168,6 +172,7 @@ export async function refreshApplicantRankings(applicantId, { forceAi = false } 
       applicant: application.applicant,
       force: true,
       forceAi,
+      allowAi,
       extractedAnalysis:
         String(application.applicant._id) === shared.applicantId ? shared.analysis : null,
     });
@@ -178,9 +183,10 @@ export async function refreshApplicantRankings(applicantId, { forceAi = false } 
 }
 
 /** Refresh and return the applications for one employer-owned job. */
-export async function refreshJobRankings(job, { force = false, forceAi = false } = {}) {
+async function refreshJobRankingsInternal(job, { force = false, forceAi = false, allowAi = true } = {}) {
   const applications = await Application.find({ job: job._id }).populate('applicant');
   let shared = { applicantId: null, analysis: null };
+  let aiSucceeded = false;
 
   for (const application of applications) {
     const applicantId = application.applicant ? String(application.applicant._id) : null;
@@ -190,12 +196,23 @@ export async function refreshJobRankings(job, { force = false, forceAi = false }
       applicant: application.applicant,
       force,
       forceAi,
+      allowAi,
       extractedAnalysis: applicantId === shared.applicantId ? shared.analysis : null,
     });
     if (outcome.analysis && applicantId) shared = { applicantId, analysis: outcome.analysis };
+    if (outcome.aiSucceeded) aiSucceeded = true;
   }
 
-  return applications.sort(compareRankedApplications);
+  return { applications: applications.sort(compareRankedApplications), aiSucceeded };
+}
+
+export async function refreshJobRankings(job, options = {}) {
+  const result = await refreshJobRankingsInternal(job, options);
+  return result.applications;
+}
+
+export async function refreshJobRankingsWithMeta(job, options = {}) {
+  return refreshJobRankingsInternal(job, options);
 }
 
 export function rankingAiNotice() {

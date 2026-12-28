@@ -41,6 +41,7 @@ export default function Navbar() {
   const publicLinks = [
     ["Home", "/"],
     ["Browse jobs", "/browse-jobs"],
+    ["Pricing", "/pricing"],
     ["About", "/about"],
     ["Contact", "/contact"],
   ];
@@ -84,6 +85,11 @@ export default function Navbar() {
             <Link className={primaryButton} to={dashboardPathForRole(user?.role)}>
               Dashboard
             </Link>
+            {user?.role !== "admin" && (
+              <Link className={outlineButton} to="/pricing">
+                Pricing
+              </Link>
+            )}
             <button className={outlineButton} onClick={handleLogout} type="button">
               Logout
             </button>

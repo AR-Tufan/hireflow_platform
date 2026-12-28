@@ -434,6 +434,7 @@ export async function refundCredits({
 export async function expireUnusedCredits({
   user,
   referenceId,
+  subscriptionId = null,
   actor = null,
   session = null,
   excludeSubscriptionId = null,
@@ -463,6 +464,7 @@ export async function expireUnusedCredits({
       amount: 1, // replaced with the exact forfeited balance when applied
       balanceAfter: 0,
       description: 'Unused AI credits expired with subscription',
+      subscription: subscriptionId || null,
       referenceId: ref,
       createdBy: actor || null,
     },

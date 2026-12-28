@@ -39,6 +39,9 @@ import SeekerResumePage from "../pages/SeekerResumePage";
 import SeekerSavedJobsPage from "../pages/SeekerSavedJobsPage";
 import SeekerSettingsPage from "../pages/SeekerSettingsPage";
 import SitemapPage from "../pages/SitemapPage";
+import PaymentResultPage from "../pages/PaymentResultPage";
+import PricingPage from "../pages/PricingPage";
+import SubscriptionPage from "../pages/SubscriptionPage";
 
 export default function AppRoutes() {
   return (
@@ -60,6 +63,14 @@ export default function AppRoutes() {
         <Route path="register" element={<RegisterPage />} />
         <Route path="reset-password" element={<ResetPasswordPage />} />
         <Route path="sitemap" element={<SitemapPage />} />
+        <Route path="pricing" element={<PricingPage />} />
+
+        <Route element={<RequireAuth roles={["seeker", "employer"]} />}>
+          <Route path="payment/success" element={<PaymentResultPage />} />
+          <Route path="payment/fail" element={<PaymentResultPage />} />
+          <Route path="payment/cancel" element={<PaymentResultPage />} />
+          <Route path="subscription" element={<SubscriptionPage />} />
+        </Route>
 
         <Route element={<RequireAuth roles={["seeker"]} />}>
           <Route path="seeker-application-detail" element={<SeekerApplicationDetailPage />} />

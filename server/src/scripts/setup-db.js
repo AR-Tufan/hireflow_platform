@@ -1,24 +1,10 @@
 import mongoose from 'mongoose';
 import { env } from '../config/env.js';
-import User from '../models/User.js';
-import Company from '../models/Company.js';
-import Job from '../models/Job.js';
-import Application from '../models/Application.js';
-import Interview from '../models/Interview.js';
-import Notification from '../models/Notification.js';
-import SavedJob from '../models/SavedJob.js';
-import ContactMessage from '../models/ContactMessage.js';
-
-const MODELS = [
-  User,
-  Company,
-  Job,
-  Application,
-  Interview,
-  Notification,
-  SavedJob,
-  ContactMessage,
-];
+import { ALL_MODELS } from '../utils/allModels.js';
+import {
+  assertNoDuplicatePhase2Keys,
+  findConflictingCreditReferenceIndex,
+} from '../utils/indexMigration.js';
 
 async function setupDatabase() {
   if (!process.env.MONGO_URI) {
@@ -30,13 +16,28 @@ async function setupDatabase() {
   await mongoose.connect(env.mongoUri, { serverSelectionTimeoutMS: 10000 });
 
   const dbName = mongoose.connection.name;
+  const db = mongoose.connection.db;
   console.log(`[setup:db] Connected to database "${dbName}" on ${mongoose.connection.host}`);
 
   if (env.mongoUri.includes('127.0.0.1') || env.mongoUri.includes('localhost')) {
     console.warn('[setup:db] Warning: MONGO_URI points to local MongoDB, not Atlas.');
   }
 
-  for (const Model of MODELS) {
+  // Fail fast with actionable duplicate diagnostics before building unique indexes.
+  await assertNoDuplicatePhase2Keys(db);
+
+  // Never silently drop an index; require the explicit migration command.
+  const legacy = await findConflictingCreditReferenceIndex(db);
+  if (legacy) {
+    throw new Error(
+      `[setup:db] Legacy index "${legacy.name}" conflicts with the hardened partial filter. ` +
+        'No documents or indexes were modified. Run the explicit migration first:\n' +
+        '  npm run migrate:indexes -- --replace-legacy-credit-index\n' +
+        'Then re-run "npm run setup:db".'
+    );
+  }
+
+  for (const Model of ALL_MODELS) {
     const name = Model.collection.name;
     let created = false;
 
@@ -50,7 +51,17 @@ async function setupDatabase() {
 
     // Creates any missing indexes declared on the Mongoose schemas.
     // Does NOT drop existing indexes or delete any documents.
-    await Model.createIndexes();
+    try {
+      await Model.createIndexes();
+    } catch (err) {
+      if (err?.code === 85 || err?.code === 86) {
+        throw new Error(
+          `[setup:db] Existing index on "${name}" conflicts with the current schema (${err.message}). ` +
+            'No indexes were dropped. Run "npm run migrate:indexes" to review and migrate safely.'
+        );
+      }
+      throw err;
+    }
 
     const indexes = await Model.collection.indexes();
     console.log(
@@ -58,7 +69,7 @@ async function setupDatabase() {
     );
   }
 
-  const collections = (await mongoose.connection.db.listCollections().toArray())
+  const collections = (await db.listCollections().toArray())
     .map((collection) => collection.name)
     .sort();
 
@@ -69,7 +80,9 @@ async function setupDatabase() {
 
 try {
   await setupDatabase();
-  console.log('[setup:db] Done. No demo data was inserted. Run "npm run seed" if you want demo data.');
+  console.log(
+    '[setup:db] Done. No demo data was inserted. Run "npm run seed:plans" for a non-destructive default-plan seed; "npm run seed" clears all collections and requires explicit confirmation (ALLOW_DESTRUCTIVE_SEED / CONFIRM_DESTRUCTIVE_DB for non-local databases).'
+  );
 } catch (err) {
   console.error(`[setup:db] Failed: ${err.message}`);
   process.exitCode = 1;

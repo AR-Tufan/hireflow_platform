@@ -10,10 +10,111 @@ import Interview from '../models/Interview.js';
 import Notification from '../models/Notification.js';
 import SavedJob from '../models/SavedJob.js';
 import ContactMessage from '../models/ContactMessage.js';
+import SubscriptionPlan from '../models/SubscriptionPlan.js';
+import Subscription from '../models/Subscription.js';
+import Payment from '../models/Payment.js';
+import CreditTransaction from '../models/CreditTransaction.js';
+import AuditLog from '../models/AuditLog.js';
 import { calculateMatch } from '../utils/matchScore.js';
+import { ensureDefaultPlans } from '../services/plan.service.js';
 
 const DEMO_PASSWORD = 'password123';
 const day = (offset) => new Date(Date.now() + offset * 24 * 60 * 60 * 1000);
+
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]', '0.0.0.0']);
+const PROTECTED_DB_NAMES = new Set(['admin', 'local', 'config']);
+
+/**
+ * Inspect the actual target database rather than trusting NODE_ENV alone.
+ * Node's URL parser rejects valid comma-separated MongoDB seed lists, so
+ * multi-host replica-set URIs are parsed host by host.
+ */
+export function parseMongoTarget(uri) {
+  const raw = String(uri || '').trim();
+  const schemeMatch = raw.match(/^mongodb(?:\+srv)?:\/\//i);
+  if (!schemeMatch) {
+    throw new Error('[seed] MONGO_URI must be a mongodb:// or mongodb+srv:// URI');
+  }
+
+  let parsed;
+  let rawHosts;
+  try {
+    parsed = new URL(raw);
+    rawHosts = [parsed.hostname];
+  } catch {
+    const rest = raw.slice(schemeMatch[0].length);
+    const authority = rest.split(/[/?]/, 1)[0];
+    const hostList = authority.slice(authority.lastIndexOf('@') + 1);
+    rawHosts = hostList
+      .split(',')
+      .map((token) => token.trim())
+      .filter(Boolean)
+      .map((token) => new URL(`mongodb://${token}`).hostname);
+    const pathAndQuery = rest.slice(authority.length);
+    parsed = new URL(`mongodb://placeholder${pathAndQuery}`);
+  }
+
+  const hosts = rawHosts.map((host) => host.replace(/^\[|\]$/g, '').toLowerCase());
+  if (!hosts.length || hosts.some((host) => !host)) {
+    throw new Error('[seed] MONGO_URI contains no valid hosts');
+  }
+  const dbName = decodeURIComponent(parsed.pathname.replace(/^\//, '').split('/')[0]) || 'test';
+  return {
+    host: hosts[0],
+    hosts,
+    dbName,
+    // A replica set spanning local and remote hosts is not local.
+    isLocal: hosts.every((host) => LOCAL_HOSTS.has(host)),
+  };
+}
+
+/**
+ * Demo seeding wipes every collection. Protection is bound to the target URI,
+ * not just NODE_ENV:
+ *  - Production is always refused regardless of flags.
+ *  - Local DB: requires ALLOW_DESTRUCTIVE_SEED=true, except in NODE_ENV=test.
+ *  - Non-local DB (staging/Atlas): requires ALLOW_DESTRUCTIVE_SEED=true AND
+ *    CONFIRM_DESTRUCTIVE_DB=<exact database name>, even in NODE_ENV=test.
+ */
+export function assertDestructiveSeedAllowed({
+  mongoUri = env.mongoUri,
+  nodeEnv = env.nodeEnv || process.env.NODE_ENV,
+  allowDestructiveSeed = env.allowDestructiveSeed,
+  confirmDestructiveDb = env.confirmDestructiveDb,
+} = {}) {
+  // Always check the live environment as well as the injected value so a
+  // caller cannot bypass production protection by passing nodeEnv='test'.
+  if (process.env.NODE_ENV === 'production' || nodeEnv === 'production') {
+    throw new Error(
+      '[seed] Refusing to clear or insert demo data: destructive seeding is disabled in production.'
+    );
+  }
+
+  const target = parseMongoTarget(mongoUri);
+  const isTest = nodeEnv === 'test';
+
+  if (!target.isLocal) {
+    if (!allowDestructiveSeed || confirmDestructiveDb !== target.dbName) {
+      throw new Error(
+        `[seed] Refusing destructive seed against non-local MongoDB database "${target.dbName}" on ${target.host}. Set ALLOW_DESTRUCTIVE_SEED=true and CONFIRM_DESTRUCTIVE_DB=${target.dbName} to confirm explicitly. Use "npm run seed:plans" to initialize plans without deleting anything.`
+      );
+    }
+    if (PROTECTED_DB_NAMES.has(target.dbName)) {
+      throw new Error(`[seed] Refusing destructive seed against system database "${target.dbName}".`);
+    }
+    return target;
+  }
+
+  if (PROTECTED_DB_NAMES.has(target.dbName)) {
+    throw new Error(`[seed] Refusing destructive seed against system database "${target.dbName}".`);
+  }
+  if (!isTest && !allowDestructiveSeed) {
+    throw new Error(
+      '[seed] Destructive seeding is disabled. Set ALLOW_DESTRUCTIVE_SEED=true explicitly to clear and replace development data, or run "npm run seed:plans" to initialize plans without deleting anything.'
+    );
+  }
+  return target;
+}
 
 async function clear() {
   await Promise.all([
@@ -25,13 +126,43 @@ async function clear() {
     Notification.deleteMany({}),
     SavedJob.deleteMany({}),
     ContactMessage.deleteMany({}),
+    SubscriptionPlan.deleteMany({}),
+    Subscription.deleteMany({}),
+    Payment.deleteMany({}),
+    CreditTransaction.deleteMany({}),
+    AuditLog.deleteMany({}),
   ]);
 }
 
+/**
+ * Non-destructive: $setOnInsert default plans only, never deleting or
+ * overwriting any documents. Safe to run in any environment once MONGO_URI is
+ * verified; destructive demo seeding is still guarded by
+ * assertDestructiveSeedAllowed().
+ */
+export async function seedPlans() {
+  const target = parseMongoTarget(env.mongoUri);
+  if (PROTECTED_DB_NAMES.has(target.dbName)) {
+    throw new Error(`[seed:plans] Refusing to seed system database "${target.dbName}".`);
+  }
+  if (!target.isLocal) {
+    console.log(`[seed:plans] Non-destructive plan seed targeting "${target.dbName}" on ${target.host}.`);
+  }
+  await mongoose.connect(env.mongoUri);
+  try {
+    const inserted = await ensureDefaultPlans();
+    console.log(`[seed:plans] Default plans ready (${inserted} inserted, existing plans preserved).`);
+  } finally {
+    await mongoose.disconnect();
+  }
+}
+
 export async function seed() {
+  assertDestructiveSeedAllowed();
   await mongoose.connect(env.mongoUri);
   console.log('[seed] Clearing existing data...');
   await clear();
+  await ensureDefaultPlans();
 
   console.log('[seed] Creating users and companies...');
   const admin = await User.create({
@@ -368,13 +499,11 @@ export async function seed() {
 }
 
 if (process.argv[1] && path.resolve(fileURLToPath(import.meta.url)) === path.resolve(process.argv[1])) {
-  seed()
-    .then(async () => {
-      await mongoose.disconnect();
-    })
+  const nonDestructive = process.argv.includes('--plans');
+  (nonDestructive ? seedPlans() : seed().then(() => mongoose.disconnect()))
     .catch(async (err) => {
       console.error('[seed] Failed:', err);
-      await mongoose.disconnect();
+      if (mongoose.connection.readyState !== 0) await mongoose.disconnect();
       process.exit(1);
     });
 }

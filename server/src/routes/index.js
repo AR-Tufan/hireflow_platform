@@ -10,6 +10,7 @@ import savedJobRoutes from './savedJob.routes.js';
 import contactRoutes from './contact.routes.js';
 import adminRoutes from './admin.routes.js';
 import metaRoutes from './meta.routes.js';
+import subscriptionRoutes from './subscription.routes.js';
 
 const router = Router();
 
@@ -24,5 +25,6 @@ router.use('/saved-jobs', savedJobRoutes);
 router.use('/contact', contactRoutes);
 router.use('/admin', adminRoutes);
 router.use('/meta', metaRoutes);
+router.use('/subscriptions', subscriptionRoutes);
 
 export default router;

@@ -9,7 +9,9 @@
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
     "seed": "node src/scripts/seed.js",
+    "seed:plans": "node src/scripts/seed.js --plans",
     "setup:db": "node src/scripts/setup-db.js",
+    "migrate:indexes": "node src/scripts/migrate-phase2-indexes.js",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {

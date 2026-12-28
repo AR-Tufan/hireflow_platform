@@ -79,6 +79,17 @@ const aiAnalysisSchema = new Schema(
   { _id: false }
 );
 
+// Atomic credit state. All balance mutations use single-document conditional
+// updates so concurrent allocation/debit requests cannot double-apply or drive
+// the balance below zero. Kept out of API JSON responses.
+const creditStateSchema = new Schema(
+  {
+    allocatedPeriods: [{ type: String }],
+    appliedReferences: [{ type: String }],
+  },
+  { _id: false }
+);
+
 const resumeSchema = new Schema(
   {
     headline: { type: String, trim: true },
@@ -136,6 +147,9 @@ const userSchema = new Schema(
     verificationRejectionReason: { type: String, trim: true, default: '' },
     company: { type: Schema.Types.ObjectId, ref: 'Company', default: null },
     companyName: { type: String, trim: true, default: '' },
+    // Premium AI credit balance (allocated and deducted atomically).
+    aiCredits: { type: Number, default: 0, min: 0 },
+    creditState: { type: creditStateSchema, default: () => ({}) },
     resume: { type: resumeSchema, default: () => ({}) },
     savedJobs: [{ type: Schema.Types.ObjectId, ref: 'Job' }],
     passwordResetToken: { type: String, select: false },
@@ -162,6 +176,7 @@ userSchema.methods.toJSON = function () {
   delete obj.password;
   delete obj.passwordResetToken;
   delete obj.passwordResetExpires;
+  delete obj.creditState;
   return obj;
 };
 

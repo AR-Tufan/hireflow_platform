@@ -17,6 +17,10 @@ If MongoDB is not installed locally, use a free [MongoDB Atlas](https://www.mong
 
 After setting `MONGO_URI`, run `npm run setup:db` to create all collections and indexes without inserting data (safe to re-run). It is also available from the project root as `npm run setup:db`.
 
+**Upgrading an existing Phase 2 database:** `setup:db` never drops indexes. If an earlier build created `uniq_active_credit_reference_per_user_type` without the `referenceId: { $type: 'string', $gt: '' }` partial filter, `setup:db` stops with an explicit conflict message. Run `npm run migrate:indexes` (read-only duplicate preflight plus creation of missing indexes), fix any reported duplicate keys, then run `npm run migrate:indexes -- --replace-legacy-credit-index` to drop only that legacy index and recreate the hardened one. The migration is idempotent and never deletes documents; repeat runs are safe.
+
+`npm run seed:plans` upserts the default DB-driven subscription plans without deleting any documents (safe for any environment). `npm run seed` inserts demo data and **clears all collections**; it is blocked in production and disabled in development unless `ALLOW_DESTRUCTIVE_SEED=true` is set explicitly.
+
 ## Response format
 
 ```json
@@ -107,6 +111,19 @@ Create-job fields (matching the UI): `title`, `category`, `jobType`, `location`,
 ### Meta (`/meta`)
 `GET /meta` — categories, job types, statuses, platforms, timeline stages, locations (for populating frontend selects).
 
+### Subscriptions (`/subscriptions`)
+| Method | Path | Access | Description |
+|---|---|---|---|
+| GET | `/subscriptions/plans` | public | DB-driven plans (`?targetRole=employer\|seeker`); prices/limits/credits come from MongoDB, not source code |
+| GET | `/subscriptions/me` | auth | Current subscription, effective access and credit balance |
+| GET | `/subscriptions/access` | auth | Effective features, plan and exemption status (admin always exempt) |
+| GET | `/subscriptions/history` | auth | Own subscription history (paged) |
+| GET | `/subscriptions/credits` | auth | AI credit summary |
+| GET | `/subscriptions/credits/transactions` | auth | Own credit transaction ledger (paged, optional `?type=credit\|debit\|refund\|expiry`) |
+| POST | `/subscriptions/:id/cancel` | auth (owner) | Cancel own subscription and expire unused credits |
+
+Existing free features, free Gemini CV analysis and free candidate ranking are unchanged and never require a subscription. Checkout, SSLCommerz payment callbacks and activation are added in a separate phase; no mock activation endpoint exists.
+
 ## Demo accounts (after `npm run seed`)
 
 Password for all: `password123`
@@ -164,6 +181,27 @@ GEMINI_MAX_CV_CHARS=18000
 - Private CVs are only served via `/api/users/applications/:id/resume` with ownership checks; ranking responses expose only that API path, never a raw `/uploads/` URL or the Gemini key.
 - Gemini requests are throttled per minute/day with a quota cooldown, timeout and retry/backoff. Quota, rate limit, model, configuration, invalid JSON and network errors degrade gracefully to cached/local scoring with a clear user-facing notice; a valid cached AI evaluation is never discarded on a failed refresh.
 - Scoring uses job-related qualifications only (skills, experience, education, projects, semantic relevance). It never considers protected characteristics (gender, age, religion, race/ethnicity, marital status, disability, photo/appearance) and never automatically rejects a candidate.
+
+## Subscription & credit infrastructure (Phase 2)
+
+Plans, limits and AI credit grants are stored in MongoDB (`SubscriptionPlan`) and can be edited by admins without a code deployment. Default plans: Employer Free (0 BDT), Employer Pro (999 BDT), Employer Business (2499 BDT), Job Seeker Free (0 BDT), Job Seeker Pro (299 BDT). Applying to jobs remains free for job seekers.
+
+Collections: `subscriptionplans`, `subscriptions`, `payments`, `credittransactions`, `auditlogs`.
+
+Safety guarantees:
+- A partial unique index on `subscriptions.user` for statuses `active`/`pending` prevents more than one open subscription per user, even under concurrent activation. `Payment.providerTransactionId`/`validationId` and `CreditTransaction.referenceId` use partial unique indexes so missing optional values never collide; `referenceId` is mandatory for every credit operation.
+- AI credit allocation, deduction, refund and expiry use a ledger-first idempotency intent keyed by the unique `(user, referenceId, type)` index; `User.creditState.appliedReferences` is only a bounded hint, never the idempotency authority. Balances cannot go negative, the same billing period cannot be credited twice (period keys are `<subscriptionId>:P<n>`), and refunds must reference an applied debit of equal or smaller amount.
+- On MongoDB Atlas / replica sets / sharded clusters, `User.aiCredits`, `CreditTransaction` and `Subscription.creditPeriodKey` commit together inside snapshot transactions. On a standalone MongoDB server (local development or `mongodb-memory-server`), transactions are unavailable; the code uses explicit compensation plus `reconcileCreditState()` recovery (with a bounded 5-minute `reconcileLock` claim per intent) instead of silently performing unsafe multi-write updates. If standalone MongoDB is used outside tests, schedule `reconcileCreditState()` periodically (at least every 5 minutes) to finalize interrupted intents. **Production requires MongoDB Atlas or a replica set/sharded cluster** so credit and subscription state are fully atomic.
+- Checkout creates a plan snapshot (price, currency, role, features, AI credits) on the subscription; activation verifies the paid payment against that snapshot, enforces checkout TTL, and rejects inactive/role-mismatched plans. Admin manual activation is disabled unless `waivePayment: true` and an audit `reason` are provided explicitly.
+- `requireActiveSubscription()`, `requirePremiumFeature(feature)` and `checkAiCredits(cost)` in `middleware/premium.js` are reusable guards with admin bypass; actual credit deduction happens only after a successful server-side premium AI operation and only when `shouldDeductAiCredits(access)` is true (admins are never debited).
+- Audit details use an explicit allowlist plus value-based secret scrubbing; payment metadata is sanitized before persistence and audit failures never fail primary business operations. Manual admin activation persists a bounded (300-character), secret-scrubbed `adminJustification` only for admin-only lifecycle actions (`subscription.admin_activated`, `subscription.suspended`); `listAuditLogs()` must remain restricted to admins so this field is never exposed publicly.
+- Payment and AI endpoints are protected by a bounded fixed-window in-memory limiter (`middleware/rateLimit.js`) that ignores spoofed `X-Forwarded-For` headers. **Important:** this limiter is per server instance and NOT shared across processes/containers; Redis or another shared atomic counter store is a production requirement before horizontal scaling, otherwise effective limits multiply by instance count.
+
+Seed commands:
+- `npm run seed:plans` — non-destructive `$setOnInsert` default-plan initialization; never deletes or overwrites existing plans. Verify `MONGO_URI` before running.
+- `npm run seed` — destructive demo seed that clears all 13 collections. Production is always refused; local DB requires `ALLOW_DESTRUCTIVE_SEED=true` (automatic only in `NODE_ENV=test` against a local/in-memory DB); non-local staging/Atlas databases additionally require `CONFIRM_DESTRUCTIVE_DB=<exact database name>`.
+
+New backend-only env variables (see `.env.example`): `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASSWORD`, `SSLCOMMERZ_IS_LIVE=false`, `FRONTEND_URL`, `BACKEND_URL`, optional rate-limit overrides, `ALLOW_DESTRUCTIVE_SEED` and `CONFIRM_DESTRUCTIVE_DB`.
 
 ## Notes
 

@@ -15,3 +15,5 @@ export const forbidden = (message = 'You do not have permission to perform this 
   new ApiError(403, message);
 export const notFound = (message = 'Resource not found') => new ApiError(404, message);
 export const conflict = (message = 'Resource already exists') => new ApiError(409, message);
+export const tooManyRequests = (message = 'Too many requests. Please try again later') =>
+  new ApiError(429, message);

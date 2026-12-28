@@ -9,6 +9,7 @@
     "server": "npm --prefix server start",
     "seed": "npm --prefix server run seed",
     "setup:db": "npm --prefix server run setup:db",
+    "migrate:indexes": "npm --prefix server run migrate:indexes",
     "test:server": "npm --prefix server test",
     "build": "vite build",
     "preview": "vite preview"

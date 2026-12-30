@@ -8,7 +8,9 @@ import {
   uploadResume,
   deleteResume,
   getSeekerStats,
+  getSeekerAnalytics,
   getEmployerStats,
+  getEmployerAnalytics,
   getMyResumeFile,
   getApplicationResumeFile,
   getUserById,
@@ -17,7 +19,7 @@ import { protect } from '../middleware/auth.js';
 import { cvUpload } from '../config/upload.js';
 import { validate } from '../middleware/validate.js';
 import { objectIdParam, passwordRule } from '../validators/common.js';
-import { gateAiCvAnalysis } from '../middleware/premium.js';
+import { gateAiCvAnalysis, requirePremiumFeature } from '../middleware/premium.js';
 
 const router = Router();
 
@@ -32,7 +34,9 @@ router.post('/me/resume/upload', gateAiCvAnalysis(), cvUpload.single('resume'), 
 router.delete('/me/resume', deleteResume);
 router.get('/applications/:id/resume', objectIdParam(), validate, getApplicationResumeFile);
 router.get('/me/stats', getSeekerStats);
+router.get('/me/seeker-analytics', requirePremiumFeature('application_analytics'), getSeekerAnalytics);
 router.get('/me/employer-stats', getEmployerStats);
+router.get('/me/employer-analytics', requirePremiumFeature('hiring_analytics'), getEmployerAnalytics);
 router.get('/:id', objectIdParam(), validate, getUserById);
 
 export default router;

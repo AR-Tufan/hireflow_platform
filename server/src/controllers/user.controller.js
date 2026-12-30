@@ -217,6 +217,85 @@ export const getSeekerStats = asyncHandler(async (req, res) => {
   );
 });
 
+export const getSeekerAnalytics = asyncHandler(async (req, res) => {
+  const applications = await Application.find({ applicant: req.user._id })
+    .select('job status matchScore createdAt updatedAt')
+    .populate('job', 'title companyName category location applicationDeadline')
+    .sort({ createdAt: -1 })
+    .lean();
+
+  const totalApplications = applications.length;
+  const statusCounts = applications.reduce((acc, item) => {
+    const key = item.status || 'Unknown';
+    acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {});
+
+  const scores = applications.map((a) => Number(a.matchScore) || 0);
+  const averageMatchScore = totalApplications
+    ? Math.round(scores.reduce((sum, n) => sum + n, 0) / totalApplications)
+    : 0;
+  const bestMatchScore = scores.length ? Math.max(...scores) : 0;
+
+  const now = new Date();
+  const weekMs = 7 * 24 * 60 * 60 * 1000;
+  const weeklyTrend = [];
+  for (let i = 5; i >= 0; i -= 1) {
+    const start = new Date(now.getTime() - (i + 1) * weekMs);
+    const end = new Date(now.getTime() - i * weekMs);
+    const count = applications.filter((app) => {
+      const created = new Date(app.createdAt);
+      return created >= start && created < end;
+    }).length;
+    weeklyTrend.push({
+      label: start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+      applications: count,
+    });
+  }
+
+  const responded = applications.filter((a) => ['Shortlisted', 'Interview', 'Hired', 'Rejected', 'Under Review'].includes(a.status)).length;
+  const shortlisted = statusCounts.Shortlisted || 0;
+  const interviews = statusCounts.Interview || 0;
+  const hired = statusCounts.Hired || 0;
+
+  return sendSuccess(
+    res,
+    {
+      summary: {
+        totalApplications,
+        averageMatchScore,
+        bestMatchScore,
+        responseRate: totalApplications ? Math.round((responded / totalApplications) * 100) : 0,
+      },
+      pipeline: {
+        pending: statusCounts.Pending || 0,
+        underReview: statusCounts['Under Review'] || 0,
+        shortlisted,
+        interview: interviews,
+        hired,
+        rejected: statusCounts.Rejected || 0,
+      },
+      outcomes: {
+        shortlistRate: totalApplications ? Math.round((shortlisted / totalApplications) * 100) : 0,
+        interviewRate: totalApplications ? Math.round((interviews / totalApplications) * 100) : 0,
+        hireRate: totalApplications ? Math.round((hired / totalApplications) * 100) : 0,
+      },
+      weeklyTrend,
+      recentApplications: applications.slice(0, 8).map((app) => ({
+        id: app._id,
+        jobId: app.job?._id,
+        jobTitle: app.job?.title || 'Job',
+        company: app.job?.companyName || 'Company',
+        status: app.status,
+        matchScore: app.matchScore ?? 0,
+        createdAt: app.createdAt,
+      })),
+      generatedAt: new Date().toISOString(),
+    },
+    'Premium application analytics retrieved'
+  );
+});
+
 export const getEmployerStats = asyncHandler(async (req, res) => {
   const company = req.user.company;
   const jobs = await Job.find({ postedBy: req.user._id }).select('_id');
@@ -230,6 +309,121 @@ export const getEmployerStats = asyncHandler(async (req, res) => {
     res,
     { activeJobs, totalApplicants, interviewsScheduled, company },
     'Employer dashboard statistics'
+  );
+});
+
+export const getEmployerAnalytics = asyncHandler(async (req, res) => {
+  const jobs = await Job.find({ postedBy: req.user._id })
+    .select('_id title status createdAt applicantsCount views applicationDeadline')
+    .sort({ createdAt: -1 })
+    .lean();
+  const jobIds = jobs.map((job) => job._id);
+
+  const [applications, interviews, topJobsAgg] = await Promise.all([
+    Application.find({ job: { $in: jobIds } })
+      .select('job status matchScore createdAt updatedAt')
+      .lean(),
+    Interview.find({ employer: req.user._id })
+      .select('status dateTime job createdAt')
+      .lean(),
+    Application.aggregate([
+      { $match: { job: { $in: jobIds } } },
+      {
+        $group: {
+          _id: '$job',
+          total: { $sum: 1 },
+          shortlisted: { $sum: { $cond: [{ $eq: ['$status', 'Shortlisted'] }, 1, 0] } },
+          hired: { $sum: { $cond: [{ $eq: ['$status', 'Hired'] }, 1, 0] } },
+          avgScore: { $avg: '$matchScore' },
+        },
+      },
+      { $sort: { total: -1 } },
+      { $limit: 5 },
+    ]),
+  ]);
+
+  const totalApplications = applications.length;
+  const statusCounts = applications.reduce((acc, item) => {
+    const key = item.status || 'Unknown';
+    acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {});
+
+  const now = new Date();
+  const weekMs = 7 * 24 * 60 * 60 * 1000;
+  const weeklyTrend = [];
+  for (let i = 5; i >= 0; i -= 1) {
+    const start = new Date(now.getTime() - (i + 1) * weekMs);
+    const end = new Date(now.getTime() - i * weekMs);
+    const count = applications.filter((app) => {
+      const created = new Date(app.createdAt);
+      return created >= start && created < end;
+    }).length;
+    weeklyTrend.push({
+      label: start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+      applications: count,
+    });
+  }
+
+  const jobMap = new Map(jobs.map((job) => [String(job._id), job]));
+  const topJobs = topJobsAgg.map((row) => {
+    const job = jobMap.get(String(row._id));
+    return {
+      jobId: row._id,
+      title: job?.title || 'Job',
+      status: job?.status || 'Unknown',
+      totalApplications: row.total,
+      shortlisted: row.shortlisted,
+      hired: row.hired,
+      avgMatchScore: Math.round(row.avgScore || 0),
+    };
+  });
+
+  const shortlisted = statusCounts.Shortlisted || 0;
+  const hired = statusCounts.Hired || 0;
+  const interviewed = statusCounts.Interview || 0;
+
+  return sendSuccess(
+    res,
+    {
+      summary: {
+        totalJobs: jobs.length,
+        activeJobs: jobs.filter((job) => job.status === 'Active').length,
+        totalApplications,
+        totalInterviews: interviews.length,
+        upcomingInterviews: interviews.filter((item) => item.status === 'Upcoming').length,
+        averageMatchScore: totalApplications
+          ? Math.round(applications.reduce((sum, item) => sum + (Number(item.matchScore) || 0), 0) / totalApplications)
+          : 0,
+      },
+      pipeline: {
+        pending: statusCounts.Pending || 0,
+        underReview: statusCounts['Under Review'] || 0,
+        shortlisted,
+        interview: interviewed,
+        hired,
+        rejected: statusCounts.Rejected || 0,
+      },
+      conversion: {
+        shortlistRate: totalApplications ? Math.round((shortlisted / totalApplications) * 100) : 0,
+        interviewRate: totalApplications ? Math.round((interviewed / totalApplications) * 100) : 0,
+        hireRate: totalApplications ? Math.round((hired / totalApplications) * 100) : 0,
+      },
+      weeklyTrend,
+      topJobs,
+      recentApplications: applications
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+        .slice(0, 8)
+        .map((app) => ({
+          id: app._id,
+          jobTitle: jobMap.get(String(app.job))?.title || 'Job',
+          status: app.status,
+          matchScore: app.matchScore ?? 0,
+          createdAt: app.createdAt,
+        })),
+      generatedAt: new Date().toISOString(),
+    },
+    'Premium hiring analytics retrieved'
   );
 });
 

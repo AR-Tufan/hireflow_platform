@@ -19,6 +19,10 @@ import { resolveAccess } from '../services/accessControl.service.js';
 import { debitCredits } from '../services/credit.service.js';
 import { shouldDeductAiCredits } from '../services/accessControl.service.js';
 import { DEFAULT_PLANS } from '../config/subscription.js';
+import {
+  operationUsageEventKey,
+  recordPremiumFeatureUsage,
+} from '../services/premiumFeatureUsage.service.js';
 
 function canManageJob(req, job) {
   return req.user.role === 'admin' || String(job.postedBy) === String(req.user._id);
@@ -449,12 +453,24 @@ export const refreshJobRanking = asyncHandler(async (req, res) => {
     outcome.aiSucceeded &&
     shouldDeductAiCredits(req.subscriptionAccess)
   ) {
+    const debitRef = `ai-ranking:${job._id}:${jobSkillsHash(job)}`;
     await debitCredits({
       user: req.user._id,
       amount: req.aiCreditCost,
       feature: 'advanced_insights',
-      referenceId: `ai-ranking:${job._id}:${jobSkillsHash(job)}`,
+      referenceId: debitRef,
       subscription: req.subscriptionAccess?.subscription?.id || null,
+    });
+    await recordPremiumFeatureUsage({
+      user: req.user._id,
+      role: req.user.role,
+      featureKey: 'advanced_insights',
+      eventKey: operationUsageEventKey({ user: req.user._id, featureKey: 'advanced_insights', referenceId: debitRef }),
+      metadata: {
+        source: 'ai_credit_debit',
+        planSlug: req.subscriptionAccess?.plan?.slug || '',
+        creditsCharged: req.aiCreditCost,
+      },
     });
   }
 

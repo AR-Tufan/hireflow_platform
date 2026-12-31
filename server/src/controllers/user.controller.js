@@ -18,6 +18,10 @@ import {
 } from '../services/rankingPersistence.service.js';
 import { debitCredits } from '../services/credit.service.js';
 import { shouldDeductAiCredits } from '../services/accessControl.service.js';
+import {
+  operationUsageEventKey,
+  recordPremiumFeatureUsage,
+} from '../services/premiumFeatureUsage.service.js';
 
 const PROFILE_FIELDS = [
   'name',
@@ -152,12 +156,24 @@ export const uploadResume = asyncHandler(async (req, res) => {
     aiAnalyzedNow &&
     shouldDeductAiCredits(req.subscriptionAccess)
   ) {
+    const debitRef = `ai-cv:${user._id}:${analysis.textHash}`;
     await debitCredits({
       user: user._id,
       amount: req.aiCreditCost,
       feature: 'ai_cv_review',
-      referenceId: `ai-cv:${user._id}:${analysis.textHash}`,
+      referenceId: debitRef,
       subscription: req.subscriptionAccess?.subscription?.id || null,
+    });
+    await recordPremiumFeatureUsage({
+      user: user._id,
+      role: req.user.role,
+      featureKey: 'ai_cv_review',
+      eventKey: operationUsageEventKey({ user: user._id, featureKey: 'ai_cv_review', referenceId: debitRef }),
+      metadata: {
+        source: 'ai_credit_debit',
+        planSlug: req.subscriptionAccess?.plan?.slug || '',
+        creditsCharged: req.aiCreditCost,
+      },
     });
   }
 

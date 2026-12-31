@@ -7,6 +7,10 @@ import {
   assertAiCredits,
   resolveAccess,
 } from '../services/accessControl.service.js';
+import {
+  recordPremiumFeatureUsage,
+  routeUsageEventKey,
+} from '../services/premiumFeatureUsage.service.js';
 
 /**
  * Reusable premium guards. All of them bypass admin accounts so existing admin
@@ -25,8 +29,22 @@ export const requirePremiumFeature = (featureName) => {
   }
   return asyncHandler(async (req, _res, next) => {
     if (!req.user) throw unauthorized();
-    req.subscriptionAccess = await assertPremiumFeature(req.user, featureName);
+    const access = await assertPremiumFeature(req.user, featureName);
+    req.subscriptionAccess = access;
     req.premiumFeature = featureName;
+    if (!access.isAdmin && access.exemption !== 'admin') {
+      await recordPremiumFeatureUsage({
+        user: req.user._id,
+        role: req.user.role,
+        featureKey: featureName,
+        eventKey: routeUsageEventKey({ user: req.user._id, featureKey: featureName }),
+        metadata: {
+          source: 'premium_feature_route',
+          planSlug: access.plan?.slug || '',
+          subscriptionStatus: access.subscription?.status || '',
+        },
+      });
+    }
     next();
   });
 };

@@ -14,6 +14,14 @@ import {
   serializeDocument,
 } from '../utils/verificationDocuments.js';
 import { reconcilePendingPayments } from '../services/payment.service.js';
+import {
+  getAdminReportBundle,
+  getPlatformUsageReport,
+  getPremiumSubscriptionsReport,
+  getPremiumFeatureUsageAnalytics,
+  resolveReportRange,
+} from '../services/adminReports.service.js';
+import { buildReportExport } from '../services/adminReportExport.service.js';
 
 export const getAdminStats = asyncHandler(async (req, res) => {
   const [
@@ -272,41 +280,45 @@ export const reviewJob = asyncHandler(async (req, res) => {
 });
 
 export const getReports = asyncHandler(async (req, res) => {
-  const [applicationsByStatus, jobsByCategory, totalJobs, totalInterviews] = await Promise.all([
-    Application.aggregate([
-      { $group: { _id: '$status', count: { $sum: 1 } } },
-      { $project: { status: '$_id', count: 1, _id: 0 } },
-    ]),
-    Job.aggregate([
-      { $group: { _id: '$category', count: { $sum: 1 } } },
-      { $project: { category: '$_id', count: 1, _id: 0 } },
-    ]),
-    Job.countDocuments(),
-    Interview.countDocuments(),
-  ]);
+  const report = await getAdminReportBundle(req.query.range, req.query, req.query);
+  return sendSuccess(res, report, 'Platform reports');
+});
 
-  const months = [];
-  for (let i = 5; i >= 0; i -= 1) {
-    const start = new Date();
-    start.setDate(1);
-    start.setHours(0, 0, 0, 0);
-    start.setMonth(start.getMonth() - i);
-    const end = new Date(start);
-    end.setMonth(end.getMonth() + 1);
-    months.push({
-      month: start.toLocaleString('en-US', { month: 'short', year: 'numeric' }),
-      users: await User.countDocuments({ createdAt: { $gte: start, $lt: end } }),
-      jobs: await Job.countDocuments({ createdAt: { $gte: start, $lt: end } }),
-      applications: await Application.countDocuments({ createdAt: { $gte: start, $lt: end } }),
-    });
+export const getPlatformUsageReports = asyncHandler(async (req, res) => {
+  const report = await getPlatformUsageReport(resolveReportRange(req.query.range, req.query));
+  return sendSuccess(res, report, 'Platform usage report');
+});
 
-  }
+export const getPremiumSubscriptionReports = asyncHandler(async (req, res) => {
+  const report = await getPremiumSubscriptionsReport(resolveReportRange(req.query.range, req.query));
+  return sendSuccess(res, report, 'Premium subscription report');
+});
 
-  return sendSuccess(
-    res,
-    { applicationsByStatus, jobsByCategory, totalJobs, totalInterviews, monthlyActivity: months },
-    'Platform reports'
+export const getPremiumFeatureUsageReports = asyncHandler(async (req, res) => {
+  const report = await getPremiumFeatureUsageAnalytics(
+    resolveReportRange(req.query.range, req.query),
+    req.query
   );
+  return sendSuccess(res, report, 'Premium feature usage report');
+});
+
+export const exportAdminReport = asyncHandler(async (req, res) => {
+  const exportFormat = String(req.query.format || 'pdf').toLowerCase();
+  const reportType = String(req.query.report || 'both').toLowerCase();
+  const bundle = await getAdminReportBundle(req.query.range, req.query, req.query, {
+    exportMode: reportType === 'both' || reportType === 'premium-feature-usage',
+  });
+  const { fileName, contentType, body } = buildReportExport(bundle, {
+    report: reportType,
+    format: exportFormat,
+  });
+
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  res.setHeader('Content-Length', String(body.length));
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  return res.send(body);
 });
 
 export const reconcilePayments = asyncHandler(async (req, res) => {

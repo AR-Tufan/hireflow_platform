@@ -226,5 +226,58 @@ export const apiEndpoints = {
       body: { status, ...(reason ? { reason } : {}) },
     }),
   adminRemoveJob: (id) => api(`/admin/jobs/${id}`, { method: 'DELETE' }),
-  adminReports: () => api('/admin/reports'),
+  adminReports: (options = '30d') => api(`/admin/reports${adminReportQuery(options)}`),
+  adminPlatformUsageReport: (options = '30d') =>
+    api(`/admin/reports/platform-usage${adminReportQuery(options)}`),
+  adminPremiumSubscriptionReport: (options = '30d') =>
+    api(`/admin/reports/premium-subscriptions${adminReportQuery(options)}`),
+  adminPremiumFeatureUsageReport: (options = '30d') =>
+    api(`/admin/reports/premium-feature-usage${adminReportQuery(options)}`),
+  adminReportExportPath: ({ format = 'pdf', report = 'both', ...query } = {}) =>
+    `/admin/reports/export${adminReportQuery({ ...query, format, report })}`,
 };
+
+export function adminReportQuery(options = '30d') {
+  const params = typeof options === 'string' ? { range: options } : (options || {});
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') {
+      search.set(key, String(value));
+    }
+  }
+  const query = search.toString();
+  return query ? `?${query}` : '';
+}
+
+export async function downloadAdminReport({ format = 'pdf', report = 'both', ...query } = {}) {
+  const token = getToken();
+  const path = apiEndpoints.adminReportExportPath({ ...query, format, report });
+  const response = await fetch(`${BASE_URL}${path}`, {
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    try {
+      const payload = await response.json();
+      message = payload.message || message;
+    } catch {
+      // ignore non-JSON error bodies
+    }
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
+  }
+
+  const disposition = response.headers.get('content-disposition') || '';
+  const match = disposition.match(/filename="([^"]+)"/i);
+  const fallback = `HireFlow-${report}-${query.range || "30d"}.${format}`;
+  const fileName = match?.[1] || fallback;
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  triggerBrowserDownload(url, fileName);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return fileName;
+}
